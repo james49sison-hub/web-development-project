@@ -33,6 +33,14 @@ class RiskAssessment(NamedTuple):
     def displayed_score(self) -> str:
         return format_model_score(self.score) if self.score is not None else "Unavailable"
 
+    @property
+    def safety_level(self) -> str:
+        return {
+            "Safe": "Low phishing risk",
+            "Unsafe": "High phishing risk",
+            "Inconclusive": "Undetermined",
+        }[self.safety_label]
+
 
 def url_only_risk_score(scan: dict) -> float:
     score = scan["score"]
@@ -180,6 +188,37 @@ def format_model_score(score: float) -> str:
     return f"{score:.1%}"
 
 
+def explain_risk_score(scan: dict, assessment: RiskAssessment) -> list[str]:
+    features = scan["features"]
+    model_score = format_model_score(scan["score"])
+    model_class = "potentially phishing" if scan["prediction"] == 0 else "likely legitimate"
+    explanation = [
+        f"The URL model scored this address {model_score} for phishing. "
+        f"It classified the URL as {model_class} after evaluating {len(features)} measurements "
+        "together, including the hostname length "
+        f"({int(features['hostname_length'])} characters), path depth "
+        f"({int(features['path_depth'])} segments), and query parameters "
+        f"({int(features['query_pair_count'])} pairs)."
+    ]
+    if assessment.inspection_warning:
+        explanation.append(
+            f"A webpage or redirect warning sets a minimum displayed score of "
+            f"{format_model_score(INSPECTION_WARNING_MIN_RISK)}. "
+            "See Webpage inspection for the warning."
+        )
+    elif scan.get("recognized_service_route"):
+        explanation.append(
+            "The HTTPS address matches a recognized Google route. "
+            f"PhishGuard caps its URL-only score at {format_model_score(KNOWN_ROUTE_MAX_RISK)}."
+        )
+
+    if assessment.score is None:
+        explanation.append("Webpage inspection was incomplete, so the displayed score uses URL analysis only.")
+    elif assessment.inspection_status == "Not requested":
+        explanation.append("Webpage inspection was off for this scan.")
+    return explanation
+
+
 def safe_csv(frame: pd.DataFrame) -> bytes:
     """Escape spreadsheet formula-leading cells when exporting untrusted URLs."""
     data = frame.copy()
@@ -193,6 +232,7 @@ def safe_csv(frame: pd.DataFrame) -> bytes:
 
 def plain_text_report(scan: dict, model_name: str) -> str:
     assessment = assess_risk(scan)
+    score_explanation = "\n".join(explain_risk_score(scan, assessment))
     obs = "\n".join("- " + item for item in scan["observations"])
     if not obs:
         obs = "- No selected lexical warning signs detected."
@@ -233,6 +273,7 @@ def plain_text_report(scan: dict, model_name: str) -> str:
         f"Submitted URL: {scan['input_url']}\n"
         f"Analyzed URL: {scan['normalized_url']}\n"
         f"Safety result: {assessment.safety_label}\n"
+        f"Safety level: {assessment.safety_level}\n"
         f"Classification: {assessment.verdict}\n"
         f"Phishing risk score: {assessment.displayed_score}\n"
         f"URL-only risk score: {format_model_score(url_only_risk_score(scan))}\n"
@@ -241,6 +282,7 @@ def plain_text_report(scan: dict, model_name: str) -> str:
         f"Model classification: {scan.get('model_verdict', scan['verdict'])}\n"
         f"Raw phishing model score: {format_model_score(scan['score'])}\n"
         f"Model: {model_name}\n\n"
+        f"WHY THIS SCORE?\n{score_explanation}\n\n"
         "OBSERVABLE URL CHARACTERISTICS (not explanations of the model)\n"
         f"{obs}\n\n"
         f"EMBEDDED LINKS IN QUERY PARAMETERS\n{embedded}\n"

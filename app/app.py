@@ -20,7 +20,10 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from src.age_rating import AGE_RATING_LABELS
-from src.inference import RiskAssessment, assess_risk, format_model_score, plain_text_report, safe_csv, url_only_risk_score
+from src.inference import (
+    RiskAssessment, assess_risk, explain_risk_score, format_model_score,
+    plain_text_report, safe_csv, url_only_risk_score,
+)
 from src.local_scan_history import clear_history, delete_scan, list_scans, save_scan
 from src.page_scan import inspection_limit_notice, scan_page
 from src.scan_input import analyze_scan_address
@@ -166,6 +169,18 @@ def show_webpage_inspection(page_check: dict | None, assessment: RiskAssessment)
             st.caption("Targets are reported as the server sent them, including ones the scanner could not inspect.")
         elif "reason" not in page_check:
             st.caption("The server returned the page without an HTTP redirect.")
+
+
+def show_score_explanation(scan: dict, assessment: RiskAssessment) -> None:
+    with st.container(border=True):
+        st.markdown("**Why this score?**")
+        for explanation in explain_risk_score(scan, assessment):
+            st.write(explanation)
+        if scan["observations"]:
+            st.write("Visible URL signals")
+            for observation in scan["observations"]:
+                st.markdown(f"- {observation}")
+        st.caption("The model combines URL features into one score. The percentage is a screening indicator.")
 
 
 def show_technical_details(scan: dict) -> None:
@@ -372,6 +387,7 @@ if page == "URL scanner":
             '<div class="pg-score-label">Scanned hostname</div>'
             f'<div class="pg-report-host">{raw_html(scan["hostname"])}</div>'
             f'<div class="pg-verdict">{assessment.safety_label}</div>'
+            f'<p class="pg-result-desc"><strong>Safety level:</strong> {assessment.safety_level}</p>'
             f'<p class="pg-result-desc">{assessment.verdict}. {description}</p></div>'
             f'<div class="pg-report-score"><div class="pg-score-label">{score_label}</div>'
             f'{score_display}</div></div>'
@@ -382,6 +398,7 @@ if page == "URL scanner":
             '</dl></section>',
             unsafe_allow_html=True,
         )
+        show_score_explanation(scan, assessment)
         details, webpage, technical = st.tabs(("URL details", "Webpage inspection", "Technical details"))
         with details:
             st.code(scan["normalized_url"], language=None)
@@ -499,6 +516,7 @@ elif page == "QR Code Scanner":
         verdict_column, score_column = st.columns(2)
         assessment = assess_risk(scan)
         verdict_column.metric("Safety result", assessment.safety_label)
+        verdict_column.caption(f"Safety level: {assessment.safety_level}")
         verdict_column.caption(assessment.verdict)
         if assessment.safety_label == "Safe":
             verdict_column.caption("Only open links you trust.")
@@ -507,6 +525,7 @@ elif page == "QR Code Scanner":
         else:
             score_column.metric("Phishing risk score", assessment.displayed_score)
         st.caption(f"Webpage inspection: {assessment.inspection_status}")
+        show_score_explanation(scan, assessment)
 
         link_details, webpage, technical = st.tabs(("Link details", "Webpage inspection", "Technical details"))
         with link_details:
