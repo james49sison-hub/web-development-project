@@ -27,6 +27,7 @@ class RiskAssessment(NamedTuple):
     inspection_warning: bool
     outside_service: bool
     inspection_status: str
+    safety_label: str
 
     @property
     def displayed_score(self) -> str:
@@ -63,7 +64,14 @@ def assess_risk(scan: dict) -> RiskAssessment:
     elif incomplete:
         score = None
         verdict = "Incomplete check"
-    return RiskAssessment(score, verdict, inspection_warning, outside_service, inspection_status)
+
+    if inspection_warning or (scan["prediction"] == 0 and not recognized_route):
+        safety_label = "Unsafe"
+    elif incomplete:
+        safety_label = "Inconclusive"
+    else:
+        safety_label = "Safe"
+    return RiskAssessment(score, verdict, inspection_warning, outside_service, inspection_status, safety_label)
 
 
 def google_service_identity(parts: SplitResult) -> tuple[str | None, str | None]:
@@ -224,6 +232,7 @@ def plain_text_report(scan: dict, model_name: str) -> str:
         f"Generated: {scan['timestamp_utc']}\n"
         f"Submitted URL: {scan['input_url']}\n"
         f"Analyzed URL: {scan['normalized_url']}\n"
+        f"Safety result: {assessment.safety_label}\n"
         f"Classification: {assessment.verdict}\n"
         f"Phishing risk score: {assessment.displayed_score}\n"
         f"URL-only risk score: {format_model_score(url_only_risk_score(scan))}\n"
@@ -239,5 +248,6 @@ def plain_text_report(scan: dict, model_name: str) -> str:
         f"WEBPAGE CONTENT\n{content_summary}\n\n"
         f"18+ CONTENT CHECK\n{age_rating}\n\n"
         "The phishing risk score combines model output and scanner rules.\n"
+        "A Safe result reflects the checks performed. Only open links you trust.\n"
         "Scores are screening indicators, not calibrated probabilities.\n"
     )

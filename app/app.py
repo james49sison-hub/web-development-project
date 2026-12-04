@@ -345,21 +345,17 @@ if page == "URL scanner":
         age_rating = (page_check or {}).get("age_rating")
         age_signal_found = age_rating in {"adult_rating", "age_gate"}
         age_status = "Signal found" if age_signal_found else "Unknown" if age_rating else "Not checked"
+        result_class = {"Unsafe": "risk", "Inconclusive": "incomplete", "Safe": "low"}[assessment.safety_label]
         if assessment.inspection_warning:
             description = "Review the warning in Webpage inspection."
-            result_class = "risk"
         elif assessment.inspection_status == "Incomplete":
             description = "The URL was scored. Open Webpage inspection to see what could not be checked."
-            result_class = "incomplete"
         elif recognized_route:
-            description = "The HTTPS hostname and route match a known Google page."
-            result_class = "low"
-        elif scan["prediction"] == 0:
+            description = "The HTTPS hostname and route match a known Google page. Only open links you trust."
+        elif assessment.safety_label == "Unsafe":
             description = "Verify the destination before sharing personal information."
-            result_class = "risk"
         else:
-            description = "A low score cannot verify the site’s safety."
-            result_class = "low"
+            description = "No phishing warning was found in the checks performed. Only open links you trust."
         if assessment.score is None:
             score_label = "URL-only risk score"
             score_display = f'<div class="pg-score-number">{raw_html(format_model_score(url_only_risk_score(scan)))}</div>'
@@ -375,8 +371,8 @@ if page == "URL scanner":
             '<div class="pg-report-heading"><div>'
             '<div class="pg-score-label">Scanned hostname</div>'
             f'<div class="pg-report-host">{raw_html(scan["hostname"])}</div>'
-            f'<div class="pg-verdict">{assessment.verdict}</div>'
-            f'<p class="pg-result-desc">{description}</p></div>'
+            f'<div class="pg-verdict">{assessment.safety_label}</div>'
+            f'<p class="pg-result-desc">{assessment.verdict}. {description}</p></div>'
             f'<div class="pg-report-score"><div class="pg-score-label">{score_label}</div>'
             f'{score_display}</div></div>'
             '<dl class="pg-coverage" aria-label="Scan coverage">'
@@ -502,7 +498,10 @@ elif page == "QR Code Scanner":
         st.code(scan["normalized_url"], language=None)
         verdict_column, score_column = st.columns(2)
         assessment = assess_risk(scan)
-        verdict_column.metric("Phishing classification", assessment.verdict)
+        verdict_column.metric("Safety result", assessment.safety_label)
+        verdict_column.caption(assessment.verdict)
+        if assessment.safety_label == "Safe":
+            verdict_column.caption("Only open links you trust.")
         if assessment.score is None:
             score_column.metric("URL-only risk score", format_model_score(url_only_risk_score(scan)))
         else:
