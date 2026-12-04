@@ -1,0 +1,243 @@
+"""Offline inference helpers for PhishGuard. No URL is requested or visited."""
+from __future__ import annotations
+
+from datetime import datetime, timezone
+import re
+from typing import NamedTuple
+from urllib.parse import SplitResult, parse_qsl, urlsplit
+import pandas as pd
+from src.age_rating import AGE_RATING_LABELS
+from src.page_scan import inspection_limit_notice
+from src.url_features import FEATURE_NAMES, explain_url_signals, extract_features, normalize_url
+
+
+GOOGLE_SERVICE_HOSTS = {
+    "gmail.com": "Gmail",
+    "mail.google.com": "Gmail",
+    "accounts.google.com": "Google Accounts",
+    "workspace.google.com": "Google Workspace",
+}
+KNOWN_ROUTE_MAX_RISK = 0.05
+INSPECTION_WARNING_MIN_RISK = 0.90
+
+
+class RiskAssessment(NamedTuple):
+    score: float | None
+    verdict: str
+    inspection_warning: bool
+    outside_service: bool
+    inspection_status: str
+
+    @property
+    def displayed_score(self) -> str:
+        return format_model_score(self.score) if self.score is not None else "Unavailable"
+
+
+def url_only_risk_score(scan: dict) -> float:
+    score = scan["score"]
+    return min(score, KNOWN_ROUTE_MAX_RISK) if scan.get("recognized_service_route") else score
+
+
+def assess_risk(scan: dict) -> RiskAssessment:
+    page_check = scan.get("page_check") or {}
+    redirects = page_check.get("redirects", [])
+    recognized_route = scan.get("recognized_service_route", False)
+    outside_service = recognized_route and any(
+        urlsplit(hop["destination"]).hostname not in GOOGLE_SERVICE_HOSTS for hop in redirects
+    )
+    inspection_warning = outside_service or bool(page_check.get("warning")) or any(
+        hop["https_downgraded"] for hop in redirects
+    )
+    incomplete = "reason" in page_check or bool(page_check.get("truncated"))
+    if incomplete:
+        inspection_status = "Incomplete"
+    elif page_check:
+        inspection_status = "Completed"
+    else:
+        inspection_status = "Not requested"
+    score = url_only_risk_score(scan)
+    verdict = scan["verdict"]
+    if inspection_warning:
+        score = max(scan["score"], INSPECTION_WARNING_MIN_RISK)
+        verdict = "Webpage warning detected"
+    elif incomplete:
+        score = None
+        verdict = "Incomplete check"
+    return RiskAssessment(score, verdict, inspection_warning, outside_service, inspection_status)
+
+
+def google_service_identity(parts: SplitResult) -> tuple[str | None, str | None]:
+    """Recognize exact Google hosts and a narrow set of routine navigation routes."""
+    if (parts.scheme != "https" or parts.username is not None or parts.password is not None
+            or parts.port not in (None, 443)):
+        return None, None
+    host = parts.hostname or ""
+    service = GOOGLE_SERVICE_HOSTS.get(host)
+    if service is None:
+        return None, None
+
+    path = parts.path or "/"
+    if host == "workspace.google.com":
+        gmail_path = re.fullmatch(r"(?:/intl/[a-z]{2,3}(?:-[A-Za-z0-9]{2,8}){0,2})?/(?:products/)?gmail/?", path)
+        recognized = gmail_path and not parts.query and not parts.fragment
+        return service, "Recognized Gmail page" if recognized else None
+
+    params = parse_qsl(parts.query, keep_blank_values=True)
+    if host == "gmail.com":
+        recognized = path == "/" and not parts.query and not parts.fragment
+    elif host == "mail.google.com":
+        known_path = path == "/" or re.fullmatch(r"/mail(?:/u/[0-9]+)?/?", path)
+        known_fragment = not parts.fragment or re.fullmatch(
+            r"(?:inbox|starred|snoozed|sent|drafts|all|spam|trash|important)(?:/[A-Za-z0-9_-]+)?",
+            parts.fragment,
+        )
+        account_params = dict(params)
+        known_params = (
+            len(params) == len(account_params)
+            and account_params.keys() <= {"authuser", "ogbl"}
+            and account_params.get("ogbl", "") == ""
+            and re.fullmatch(r"[0-9]+", account_params.get("authuser", "0"))
+        )
+        recognized = known_path and known_fragment and known_params
+    else:
+        recognized = (
+            path in {"/", "/signin", "/ServiceLogin", "/v3/signin/identifier", "/v3/signin/accountchooser"}
+            and not parts.fragment and (not parts.query or params == [("service", "mail")])
+        )
+    return service, f"Recognized {service} page" if recognized else None
+
+
+def embedded_query_links(parts: SplitResult) -> list[dict[str, str]]:
+    """Identify link-valued query parameters without resolving or visiting them."""
+    links = []
+    for parameter, value in parse_qsl(parts.query):
+        candidate = value.strip()
+        if candidate.startswith("//"):
+            candidate = f"{parts.scheme}:{candidate}"
+        if not candidate.lower().startswith(("http://", "https://")):
+            continue
+        try:
+            target = urlsplit(normalize_url(candidate))
+        except ValueError:
+            continue
+        links.append({
+            "parameter": parameter,
+            "hostname": target.hostname or "",
+            "relation": "Same hostname" if target.hostname == parts.hostname else "Different hostname",
+        })
+    return links
+
+
+def analyze_url(model, raw_url: str) -> dict:
+    normalized = normalize_url(raw_url)
+    features = extract_features(normalized)
+    values = pd.DataFrame([features], columns=FEATURE_NAMES)
+    classes = [int(c) for c in model.classes_]
+    if 0 not in classes or 1 not in classes:
+        raise ValueError("The model must have classes 0 and 1.")
+    prediction = int(model.predict(values)[0])
+    score = float(model.predict_proba(values)[0][classes.index(0)])
+    if prediction not in (0, 1):
+        raise ValueError("Unexpected model prediction class.")
+    parts = urlsplit(normalized)
+    service, service_verdict = google_service_identity(parts)
+    model_verdict = "Potentially phishing" if prediction == 0 else "Likely legitimate"
+    return {
+        "timestamp_utc": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC"),
+        "input_url": raw_url.strip(),
+        "normalized_url": normalized,
+        "hostname": parts.hostname or "",
+        "scheme": parts.scheme.upper(),
+        "path": parts.path or "/",
+        "query": parts.query or "None",
+        "prediction": prediction,
+        "verdict": service_verdict or model_verdict,
+        "model_verdict": model_verdict,
+        "recognized_service": service,
+        "recognized_service_route": service_verdict is not None,
+        "score": max(0.0, min(1.0, score)),
+        "observations": explain_url_signals(normalized),
+        "embedded_links": embedded_query_links(parts),
+        "features": features,
+        "protocol_assumed": "://" not in raw_url,
+    }
+
+
+def format_model_score(score: float) -> str:
+    """Keep a rounded display from implying certainty at either endpoint."""
+    if score > 0.999:
+        return ">99.9%"
+    if score < 0.001:
+        return "<0.1%"
+    return f"{score:.1%}"
+
+
+def safe_csv(frame: pd.DataFrame) -> bytes:
+    """Escape spreadsheet formula-leading cells when exporting untrusted URLs."""
+    data = frame.copy()
+    for col in data.select_dtypes(include="object").columns:
+        data[col] = data[col].map(
+            lambda value: "'" + value if isinstance(value, str)
+            and value.lstrip().startswith(("=", "+", "-", "@")) else value
+        )
+    return data.to_csv(index=False).encode("utf-8-sig")
+
+
+def plain_text_report(scan: dict, model_name: str) -> str:
+    assessment = assess_risk(scan)
+    obs = "\n".join("- " + item for item in scan["observations"])
+    if not obs:
+        obs = "- No selected lexical warning signs detected."
+    embedded = "\n".join(
+        f"- {link['parameter']!r}: {link['hostname']} ({link['relation']})"
+        for link in scan.get("embedded_links", [])
+    ) or "- No web addresses found in query parameters."
+    service = scan.get("recognized_service")
+    identity_summary = f"Recognized hostname: {service}\n" if service else ""
+    content = scan.get("page_check")
+    age_rating = AGE_RATING_LABELS.get((content or {}).get("age_rating"), "Not checked.")
+    content_summary = "Page not checked."
+    if content:
+        content_summary = content["status"]
+        if "reason" in content:
+            content_summary += ". " + content["reason"]
+        else:
+            content_summary += "\nPage hostname: " + content["hostname"]
+            if content["truncated"]:
+                content_summary += "\n" + inspection_limit_notice(content)
+            if content["findings"]:
+                content_summary += "\n" + "\n".join("- " + item for item in content["findings"])
+        redirects = content.get("redirects", [])
+        if redirects:
+            hops = []
+            for hop in redirects:
+                line = f"- HTTP {hop['status']}: {hop['source']} -> {hop['destination']}"
+                if hop["hostname_changed"]:
+                    line += " (different hostname)"
+                if hop["https_downgraded"]:
+                    line += " (HTTPS to HTTP)"
+                hops.append(line)
+            content_summary += "\n\nHTTP redirects observed\n" + "\n".join(hops)
+    return (
+        "PHISHGUARD  |  URL ANALYSIS REPORT\n"
+        "================================\n"
+        f"Generated: {scan['timestamp_utc']}\n"
+        f"Submitted URL: {scan['input_url']}\n"
+        f"Analyzed URL: {scan['normalized_url']}\n"
+        f"Classification: {assessment.verdict}\n"
+        f"Phishing risk score: {assessment.displayed_score}\n"
+        f"URL-only risk score: {format_model_score(url_only_risk_score(scan))}\n"
+        f"Webpage inspection: {assessment.inspection_status}\n"
+        f"{identity_summary}"
+        f"Model classification: {scan.get('model_verdict', scan['verdict'])}\n"
+        f"Raw phishing model score: {format_model_score(scan['score'])}\n"
+        f"Model: {model_name}\n\n"
+        "OBSERVABLE URL CHARACTERISTICS (not explanations of the model)\n"
+        f"{obs}\n\n"
+        f"EMBEDDED LINKS IN QUERY PARAMETERS\n{embedded}\n"
+        "A query parameter alone cannot confirm that a redirect occurs.\n\n"
+        f"WEBPAGE CONTENT\n{content_summary}\n\n"
+        f"18+ CONTENT CHECK\n{age_rating}\n\n"
+        "The phishing risk score combines model output and scanner rules.\n"
+        "Scores are screening indicators, not calibrated probabilities.\n"
+    )

@@ -1,0 +1,695 @@
+"""PhishGuard URL classifier and optional live HTML scanner."""
+from __future__ import annotations
+
+from html import escape
+from pathlib import Path
+import json
+import re
+import sqlite3
+import sys
+from uuid import uuid4
+
+import altair as alt
+import joblib
+import pandas as pd
+import streamlit as st
+
+ROOT = Path(__file__).resolve().parents[1]
+# Streamlit adds the app directory to the import path. The src package is its sibling.
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from src.age_rating import AGE_RATING_LABELS
+from src.inference import RiskAssessment, assess_risk, format_model_score, plain_text_report, safe_csv, url_only_risk_score
+from src.local_scan_history import clear_history, delete_scan, list_scans, save_scan
+from src.page_scan import inspection_limit_notice, scan_page
+from src.scan_input import analyze_scan_address
+from src.url_features import FEATURE_NAMES, FEATURE_VERSION
+
+MODEL_PATH = ROOT / "models" / "phishguard_model.joblib"
+RESULTS_PATH = ROOT / "results" / "model_comparison.csv"
+REPORT_PATH = ROOT / "results" / "training_report.json"
+PAGES = ("Home", "URL scanner", "QR Code Scanner", "Compare URLs", "Saved scans", "Model evaluation", "Safety & help")
+EXAMPLE_URL = "https://example.com/account"
+SCAN_EXAMPLES = {
+    "Low-score baseline": "https://www.wikipedia.org/",
+    "Account page pattern": EXAMPLE_URL,
+    "HTTP and verification wording": "http://example.org/verify-account",
+    "Multiple subdomains": "https://login.verify.account.example.net/",
+    "Misleading hostname before @": "https://example.com@example.org/login",
+    "IP address in place of a domain": "https://192.0.2.10/signin",
+    "Another address inside a query": "https://example.com/continue?next=https%3A%2F%2Fexample.org%2Faccount",
+}
+
+st.set_page_config(
+    page_title="PhishGuard | Link and QR scanner",
+    page_icon="🛡️",
+    layout="wide",
+)
+
+style_path = Path(__file__).with_name("style.css")
+st.markdown(f"<style>{style_path.read_text(encoding='utf-8')}</style>", unsafe_allow_html=True)
+
+
+def raw_html(value: str) -> str:
+    return escape(str(value), quote=True)
+
+
+def test_rate(count: int, total: int) -> float | None:
+    return count / total if total else None
+
+
+def section(title: str, subtitle: str):
+    st.title(title)
+    st.markdown(
+        f'<p class="pg-subtitle">{raw_html(subtitle)}</p><div class="pg-heading-rule"></div>',
+        unsafe_allow_html=True,
+    )
+
+
+@st.cache_resource(show_spinner="Initializing local classifier...")
+def load_bundle(path: str, stamp: int):
+    bundle = joblib.load(path)  # Only load the trusted model bundled with this project.
+    fields = {"model", "feature_names", "model_name", "feature_version"}
+    if not isinstance(bundle, dict) or not fields.issubset(bundle):
+        raise ValueError("Incomplete model bundle. Retrain using scripts/TRAIN_MODEL.bat.")
+    if bundle["feature_version"] != FEATURE_VERSION or bundle["feature_names"] != FEATURE_NAMES:
+        raise ValueError("Model and URL features are incompatible. Retrain the classifier.")
+    return bundle
+
+
+def open_page(page: str) -> None:
+    st.session_state.current_page = page
+
+
+def load_example(url: str) -> None:
+    st.session_state.input_url = url
+    st.session_state.check_page_content = False
+    st.session_state.latest_scan = None
+
+
+def local_saved_history_available() -> bool:
+    context = getattr(st, "context", None)
+    if context is None or not hasattr(context, "ip_address"):
+        return False
+    headers = context.headers
+    host = headers.get("Host", "").lower()
+    local_host = re.fullmatch(r"(?:localhost|127\.0\.0\.1|\[::1\])(?::[0-9]+)?", host)
+    forwarded = any(name.lower() == "forwarded" or name.lower().startswith("x-forwarded-") for name in headers)
+    # Streamlit uses None for direct loopback connections. Also require a local
+    # Host header and reject forwarded requests before exposing shared PC history.
+    return bool(local_host) and context.ip_address is None and not forwarded
+
+
+def save_scan_to_history(scan: dict, source: str, history_available: bool) -> None:
+    if not history_available:
+        return
+    assessment = assess_risk(scan)
+    scan_id = scan.setdefault("saved_scan_id", uuid4().hex)
+    try:
+        save_scan(scan_id, scan["timestamp_utc"], source, scan["hostname"],
+                  assessment.verdict, assessment.displayed_score, assessment.inspection_status)
+    except (OSError, sqlite3.Error):
+        st.warning("The scan finished, but its summary could not be saved. Try Save scan summary below.")
+    else:
+        scan["saved_to_local_history"] = True
+
+
+def show_scan_save_status(scan: dict, source: str, history_available: bool) -> None:
+    if not history_available:
+        return
+    if not scan.get("saved_to_local_history"):
+        if st.button("Save scan summary", key=f"save_{source}_scan"):
+            save_scan_to_history(scan, source, history_available)
+    if scan.get("saved_to_local_history"):
+        st.caption("Saved to your history.")
+
+
+def show_webpage_inspection(page_check: dict | None, assessment: RiskAssessment) -> None:
+    age_rating = (page_check or {}).get("age_rating")
+    redirects = (page_check or {}).get("redirects", [])
+    if page_check is None:
+        st.info("Page not checked. Enable Check webpage content to inspect its HTML.")
+    elif "reason" in page_check:
+        st.warning(f"Incomplete webpage inspection. {page_check['reason']}")
+    else:
+        if page_check["warning"]:
+            st.warning(page_check["status"])
+        else:
+            st.write(page_check["status"])
+        st.caption(f"Page checked on {page_check['hostname']}. Static HTML only.")
+        for finding in page_check["findings"]:
+            st.text(finding)
+        if page_check["truncated"]:
+            st.warning(inspection_limit_notice(page_check))
+
+    st.subheader("18+ content")
+    if age_rating in {"adult_rating", "age_gate"}:
+        st.warning(AGE_RATING_LABELS[age_rating])
+    else:
+        st.caption(AGE_RATING_LABELS.get(age_rating, "Not checked."))
+    st.caption("Based on page labels and age prompts in static HTML. This check does not affect the phishing score.")
+
+    if page_check is not None:
+        st.subheader("Redirect trace")
+        if redirects:
+            if assessment.outside_service:
+                st.warning("A redirect points outside the Google service hostnames PhishGuard recognizes.")
+            if any(hop["https_downgraded"] for hop in redirects):
+                st.warning("The server directed this scan from HTTPS to unencrypted HTTP.")
+            if any(hop["hostname_changed"] for hop in redirects):
+                st.info("At least one redirect pointed to a different hostname.")
+            st.dataframe(pd.DataFrame([
+                {"HTTP status": hop["status"], "From": hop["source"], "Redirect target": hop["destination"]}
+                for hop in redirects
+            ]), hide_index=True)
+            st.caption("Targets are reported as the server sent them, including ones the scanner could not inspect.")
+        elif "reason" not in page_check:
+            st.caption("The server returned the page without an HTTP redirect.")
+
+
+def show_technical_details(scan: dict) -> None:
+    st.write(f"Model classification: {scan.get('model_verdict', scan['verdict'])}")
+    st.write(f"Raw model score: {format_model_score(scan['score'])}")
+    st.caption("The raw score measures URL patterns. The summary risk score also uses route recognition and webpage warnings. Both scores are screening indicators.")
+    st.caption("Measurements used by the URL classifier.")
+    st.dataframe(pd.DataFrame([scan["features"]]).T.rename(columns={0: "Value"}))
+
+
+if not st.session_state.get("welcome_seen", False):
+    intro, preview = st.columns([1.08, 1], gap="large")
+    with intro:
+        st.markdown(
+            '''<section class="pg-intro" aria-labelledby="phishguard-welcome">
+                <div class="pg-intro-emblem" aria-hidden="true"><span>PG</span></div>
+                <h1 id="phishguard-welcome">PhishGuard</h1>
+                <h2>Check before you open.</h2>
+                <p>Scan a link or QR code for phishing signals and see which hostname the address points to.</p>
+            </section>''',
+            unsafe_allow_html=True,
+        )
+        if st.button("Enter PhishGuard", type="primary", key="enter_phishguard"):
+            st.session_state.welcome_seen = True
+            open_page("Home")
+            st.rerun()
+    with preview:
+        st.markdown(
+            '''<aside class="pg-intro-preview" aria-label="Example scan">
+                <p class="pg-intro-preview-title">Example scan</p>
+                <div class="pg-intro-address"><code>https://<strong>example.com</strong>/account</code></div>
+                <dl>
+                    <dt>Hostname</dt><dd>example.com</dd>
+                    <dt>Protocol</dt><dd>HTTPS</dd>
+                    <dt>Path</dt><dd>/account</dd>
+                </dl>
+            </aside>''',
+            unsafe_allow_html=True,
+        )
+    st.stop()
+
+
+st.markdown('<div class="pg-logo"><span class="pg-mark" aria-hidden="true">PG</span>PhishGuard</div>',
+            unsafe_allow_html=True)
+page = st.radio("Navigation", PAGES, horizontal=True, label_visibility="collapsed", key="current_page")
+
+if page == "Home":
+    st.markdown(
+        '''<section class="pg-hero">
+            <div>
+                <h1>Check a link before<br>you open it.</h1>
+                <p>PhishGuard looks for phishing patterns in web addresses and links hidden in QR codes.</p>
+            </div>
+            <div class="pg-preview">
+                <p class="pg-preview-label">Example URL breakdown</p>
+                <code>https://<strong>example.com</strong>/account</code>
+                <dl><dt>Hostname</dt><dd>example.com</dd><dt>Protocol</dt><dd>HTTPS</dd><dt>Path</dt><dd>/account</dd></dl>
+            </div>
+        </section>''',
+        unsafe_allow_html=True,
+    )
+    link, qr, compare = st.columns(3, gap="medium")
+    for column, page_name, action, description in (
+        (link, "URL scanner", "Scan a link", "Paste a web address to see its phishing score and URL signals."),
+        (qr, "QR Code Scanner", "Scan a QR code", "Upload a QR code image to see and check the address inside it."),
+        (compare, "Compare URLs", "Compare two links", "Check the hostnames, paths, and scores side by side."),
+    ):
+        with column.container(border=True):
+            st.markdown(f"### {page_name}")
+            st.write(description)
+            st.button(action, type="primary" if page_name == "URL scanner" else "secondary",
+                      on_click=open_page, args=(page_name,))
+    st.caption("PhishGuard uses a model trained on URL patterns. A low score cannot verify a site’s safety.")
+    st.stop()
+
+history_available = local_saved_history_available()
+if history_available and not st.session_state.get("local_history_initialized", False):
+    for previous_scan in reversed(st.session_state.get("scan_history", [])):
+        save_scan_to_history(previous_scan, "URL", history_available)
+    if previous_qr := st.session_state.get("qr_result"):
+        save_scan_to_history(previous_qr, "QR", history_available)
+    st.session_state.local_history_initialized = True
+
+if page == "Saved scans":
+    section("Saved scans", "Review the URL and QR scan summaries saved on this computer.")
+    if not history_available:
+        st.info("Open PhishGuard through localhost on the computer running it to view saved scans.")
+        st.stop()
+
+    st.caption("Valid scans from localhost save automatically. Each entry stores the hostname and result.")
+    try:
+        rows = list_scans()
+        if rows:
+            history = pd.DataFrame([row[1:] for row in rows], columns=[
+                "Time (UTC)", "Source", "Hostname", "Classification", "Phishing risk score", "Webpage inspection",
+            ])
+            st.dataframe(history, hide_index=True)
+            st.download_button("Export saved scans", safe_csv(history), "phishguard-saved-scans.csv", "text/csv")
+            with st.expander("Delete one scan"):
+                scan_labels = {
+                    scan_id: f"{source} · {hostname} · {timestamp} · {scan_id[:12]}"
+                    for scan_id, timestamp, source, hostname, *_ in rows
+                }
+                selected_scan = st.selectbox(
+                    "Scan to delete", tuple(scan_labels), index=None, format_func=scan_labels.__getitem__,
+                )
+                if st.button("Delete selected scan", disabled=selected_scan is None) and selected_scan is not None:
+                    deleted = delete_scan(selected_scan)
+                    st.toast("Scan deleted." if deleted else "That scan was already removed.")
+                    st.rerun()
+            with st.expander("Clear saved scans"):
+                confirmed = st.checkbox("Remove every scan from this saved history")
+                if st.button("Clear saved scans", disabled=not confirmed):
+                    clear_history()
+                    st.rerun()
+        else:
+            st.info("No saved scans yet. Run a URL or QR scan to save its summary here.")
+    except (OSError, sqlite3.Error):
+        st.error("The local history database could not be opened or updated.")
+    st.stop()
+
+if not MODEL_PATH.exists():
+    st.error("The trained model is missing. Run scripts/TRAIN_MODEL.bat or restore models/phishguard_model.joblib.")
+    st.stop()
+try:
+    bundle = load_bundle(str(MODEL_PATH), MODEL_PATH.stat().st_mtime_ns)
+except Exception as error:
+    st.error("Unable to load the trained model. Ensure the model and feature extractor match.")
+    st.caption(str(error))
+    st.stop()
+model, model_name = bundle["model"], bundle["model_name"]
+audit = bundle.get("dataset_audit", {})
+
+if "latest_scan" not in st.session_state:
+    st.session_state.latest_scan = None
+
+if page == "URL scanner":
+    section("URL scanner", "Check a web address offline, with an optional webpage inspection.")
+    with st.form("single_scan", clear_on_submit=False):
+        url = st.text_input(
+            "Website URL",
+            placeholder=EXAMPLE_URL,
+            key="input_url",
+            autocomplete="off",
+            help="Enter one HTTP or HTTPS URL. A domain such as example.com is treated as HTTPS.",
+        )
+        check_content = st.checkbox(
+            "Check webpage content", key="check_page_content",
+            help="Sends a request to the website and inspects its HTML for password-form signals.",
+        )
+        submitted=st.form_submit_button("Scan URL",type="primary")
+    with st.expander("Try an example"):
+        example = st.selectbox("Example to try", tuple(SCAN_EXAMPLES))
+        example_url = SCAN_EXAMPLES[example]
+        st.code(example_url, language=None)
+        st.button("Load example", on_click=load_example, args=(example_url,))
+    if submitted:
+        try:
+            result=analyze_scan_address(model,url)
+            if check_content:
+                with st.spinner("Checking webpage content…"):
+                    result["page_check"] = scan_page(result["normalized_url"])
+            st.session_state.latest_scan=result
+        except ValueError as e:
+            st.session_state.latest_scan=None
+            st.warning(f"Input problem: {e}")
+        except Exception:
+            st.session_state.latest_scan=None
+            st.error("This link could not be analyzed. Check your model configuration.")
+        else:
+            save_scan_to_history(result, "URL", history_available)
+    scan=st.session_state.latest_scan
+    if scan:
+        recognized_route = scan.get("recognized_service_route", False)
+        page_check = scan.get("page_check")
+        assessment = assess_risk(scan)
+        age_rating = (page_check or {}).get("age_rating")
+        age_signal_found = age_rating in {"adult_rating", "age_gate"}
+        age_status = "Signal found" if age_signal_found else "Unknown" if age_rating else "Not checked"
+        if assessment.inspection_warning:
+            description = "Review the warning in Webpage inspection."
+            result_class = "risk"
+        elif assessment.inspection_status == "Incomplete":
+            description = "The URL was scored. Open Webpage inspection to see what could not be checked."
+            result_class = "incomplete"
+        elif recognized_route:
+            description = "The HTTPS hostname and route match a known Google page."
+            result_class = "low"
+        elif scan["prediction"] == 0:
+            description = "Verify the destination before sharing personal information."
+            result_class = "risk"
+        else:
+            description = "A low score cannot verify the site’s safety."
+            result_class = "low"
+        if assessment.score is None:
+            score_label = "URL-only risk score"
+            score_display = f'<div class="pg-score-number">{raw_html(format_model_score(url_only_risk_score(scan)))}</div>'
+        else:
+            score_label = "Phishing risk score"
+            score_display = (
+                f'<div class="pg-score-number">{raw_html(assessment.displayed_score)}</div>'
+                '<div class="pg-score-track">'
+                f'<div class="pg-score-fill" style="width:{assessment.score * 100:.2f}%"></div></div>'
+            )
+        st.markdown(
+            f'<section class="pg-result pg-result-{result_class}" aria-label="Scan summary">'
+            '<div class="pg-report-heading"><div>'
+            '<div class="pg-score-label">Scanned hostname</div>'
+            f'<div class="pg-report-host">{raw_html(scan["hostname"])}</div>'
+            f'<div class="pg-verdict">{assessment.verdict}</div>'
+            f'<p class="pg-result-desc">{description}</p></div>'
+            f'<div class="pg-report-score"><div class="pg-score-label">{score_label}</div>'
+            f'{score_display}</div></div>'
+            '<dl class="pg-coverage" aria-label="Scan coverage">'
+            '<div><dt>URL analysis</dt><dd>Scored</dd></div>'
+            f'<div><dt>Webpage inspection</dt><dd>{assessment.inspection_status}</dd></div>'
+            f'<div><dt>18+ content</dt><dd>{age_status}</dd></div>'
+            '</dl></section>',
+            unsafe_allow_html=True,
+        )
+        details, webpage, technical = st.tabs(("URL details", "Webpage inspection", "Technical details"))
+        with details:
+            st.code(scan["normalized_url"], language=None)
+            if scan.get("recognized_service"):
+                st.caption(f"Recognized hostname for {scan['recognized_service']}.")
+            protocol = scan["scheme"] + (" (assumed)" if scan["protocol_assumed"] else "")
+            st.markdown(
+                '<dl class="pg-anatomy">'
+                f'<dt class="pg-anatomy-label">Protocol</dt><dd class="pg-anatomy-value">{raw_html(protocol)}</dd>'
+                f'<dt class="pg-anatomy-label">Path</dt><dd class="pg-anatomy-value">{raw_html(scan["path"])}</dd>'
+                '</dl>',
+                unsafe_allow_html=True,
+            )
+            st.subheader("URL signals")
+            if scan["observations"]:
+                for observation in scan["observations"]:
+                    st.markdown(f'<div class="pg-observation">{raw_html(observation)}</div>', unsafe_allow_html=True)
+            else:
+                st.caption("No selected URL warning signs were found.")
+            st.caption("These are visible properties of the address.")
+
+            st.subheader("Embedded links")
+            embedded = scan.get("embedded_links", [])
+            if embedded:
+                st.dataframe(
+                    pd.DataFrame(embedded).rename(columns={
+                        "parameter": "Query parameter", "hostname": "Embedded hostname", "relation": "Hostname match",
+                    }),
+                    hide_index=True,
+                )
+                st.caption("A query parameter alone cannot confirm that a redirect occurs.")
+            else:
+                st.caption("No web addresses found in query parameters.")
+
+        with webpage:
+            show_webpage_inspection(page_check, assessment)
+        with technical:
+            show_technical_details(scan)
+        st.download_button(
+            "Download scan report",
+            data=plain_text_report(scan, model_name),
+            file_name="phishguard-scan-report.txt",
+            mime="text/plain",
+        )
+        show_scan_save_status(scan, "URL", history_available)
+
+elif page == "QR Code Scanner":
+    section("QR Code Scanner", "Identify what a QR code contains and check web links with optional webpage inspection.")
+    with st.expander("Open PhishGuard on your phone", expanded=True):
+        st.write("Connect your phone to the same Wi-Fi, then scan this code with your phone’s camera.")
+        try:
+            from src.qr_scan import local_app_url, make_link_qr
+
+            app_address = st.text_input(
+                "App address",
+                value=local_app_url(st.get_option("server.port"), st.get_option("server.baseUrlPath") or ""),
+                placeholder="http://192.168.1.10:8501/",
+                help="If the code doesn’t open PhishGuard, use the Network URL shown in the terminal.",
+            ).strip()
+            if app_address:
+                st.image(make_link_qr(app_address), caption="Scan to open PhishGuard", width=240)
+            else:
+                st.info("Enter the Network URL shown in the terminal to generate the code.")
+        except ImportError:
+            st.error("QR scanning dependencies are missing. Run START_PHISHGUARD.bat to install them.")
+        except ValueError as error:
+            st.warning(str(error))
+
+    with st.form("qr_scan"):
+        qr_image = st.file_uploader("Upload a PNG or JPEG image (up to 50 MB)", type=["png", "jpg", "jpeg"])
+        qr_check_content = st.checkbox(
+            "Check webpage content", key="qr_check_content",
+            help="Sends a request to the decoded website after you select Scan QR code. Only applies to HTTP and HTTPS links.",
+        )
+        qr_submitted = st.form_submit_button("Scan QR code", type="primary")
+
+    if qr_submitted:
+        st.session_state.qr_result = None
+        st.session_state.qr_content = None
+        if qr_image is None:
+            st.warning("Choose an image containing one QR code.")
+        else:
+            try:
+                from src.qr_scan import classify_qr_payload, decode_qr_payload
+
+                payload = decode_qr_payload(qr_image.getvalue())
+                content_type = classify_qr_payload(payload)
+                st.session_state.qr_content = (content_type, len(payload))
+                if content_type == "Web address":
+                    result = analyze_scan_address(model, payload)
+                    if qr_check_content:
+                        with st.spinner("Checking webpage content…"):
+                            result["page_check"] = scan_page(result["normalized_url"])
+                    st.session_state.qr_result = result
+            except ImportError:
+                st.error("QR scanning dependencies are missing. Run START_PHISHGUARD.bat to install them.")
+            except ValueError as error:
+                st.warning(str(error))
+            else:
+                if st.session_state.qr_result is not None:
+                    save_scan_to_history(st.session_state.qr_result, "QR", history_available)
+
+    if content := st.session_state.get("qr_content"):
+        content_type, character_count = content
+        st.subheader("QR content")
+        type_column, length_column = st.columns(2)
+        type_column.metric("Content type", content_type)
+        length_column.metric("Decoded characters", character_count)
+        if content_type != "Web address":
+            st.info("Phishing scoring applies to HTTP and HTTPS links. The contents were not opened.")
+
+    if scan := st.session_state.get("qr_result"):
+        st.subheader("Decoded URL")
+        st.code(scan["normalized_url"], language=None)
+        verdict_column, score_column = st.columns(2)
+        assessment = assess_risk(scan)
+        verdict_column.metric("Phishing classification", assessment.verdict)
+        if assessment.score is None:
+            score_column.metric("URL-only risk score", format_model_score(url_only_risk_score(scan)))
+        else:
+            score_column.metric("Phishing risk score", assessment.displayed_score)
+        st.caption(f"Webpage inspection: {assessment.inspection_status}")
+
+        link_details, webpage, technical = st.tabs(("Link details", "Webpage inspection", "Technical details"))
+        with link_details:
+            st.table(pd.DataFrame({
+                "Detail": ["Hostname", "Protocol", "Path"],
+                "Value": [scan["hostname"], scan["scheme"], scan["path"]],
+            }).set_index("Detail"))
+            if service := scan.get("recognized_service"):
+                st.caption(f"Recognized hostname for {service}.")
+            st.subheader("URL signals")
+            if scan["observations"]:
+                for observation in scan["observations"]:
+                    st.text(observation)
+            else:
+                st.caption("No selected URL warning signs were found.")
+            if embedded := scan.get("embedded_links"):
+                st.subheader("Embedded links")
+                st.dataframe(pd.DataFrame(embedded).rename(columns={
+                    "parameter": "Query parameter", "hostname": "Embedded hostname", "relation": "Hostname match",
+                }), hide_index=True)
+                st.caption("A query parameter alone cannot confirm that a redirect occurs.")
+        with webpage:
+            show_webpage_inspection(scan.get("page_check"), assessment)
+        with technical:
+            show_technical_details(scan)
+
+        st.download_button(
+            "Download QR scan report",
+            data=plain_text_report(scan, model_name) + "\nQR CONTENT\nContent type: Web address\n",
+            file_name="phishguard-qr-scan-report.txt",
+            mime="text/plain",
+        )
+        show_scan_save_status(scan, "QR", history_available)
+
+elif page == "Compare URLs":
+    section("Compare URLs", "Compare two web addresses without visiting either website.")
+    with st.form("compare_urls"):
+        first_column, second_column = st.columns(2)
+        first_url = first_column.text_input("First URL", placeholder="https://example.com")
+        second_url = second_column.text_input("Second URL", placeholder="https://example.org")
+        compare_submitted = st.form_submit_button("Compare URLs", type="primary")
+
+    if compare_submitted:
+        comparison = {}
+        for label, url in (("First URL", first_url), ("Second URL", second_url)):
+            try:
+                comparison[label] = analyze_scan_address(model, url)
+            except ValueError as error:
+                st.warning(f"{label}: {error}")
+        st.session_state.url_comparison = comparison if len(comparison) == 2 else None
+
+    if comparison := st.session_state.get("url_comparison"):
+        first_host = comparison["First URL"]["hostname"]
+        second_host = comparison["Second URL"]["hostname"]
+        if first_host == second_host:
+            st.info("Both URLs specify the same hostname. Check the rest of each address for differences.")
+        else:
+            st.info("The two URLs specify different hostnames.")
+
+        details = {}
+        for label, scan in comparison.items():
+            assessment = assess_risk(scan)
+            protocol = scan["scheme"] + (" (assumed)" if scan["protocol_assumed"] else "")
+            details[label] = {
+                "Submitted URL": scan["input_url"],
+                "Hostname": scan["hostname"],
+                "Protocol": protocol,
+                "Path": scan["path"],
+                "Classification": assessment.verdict,
+                "Phishing risk score": assessment.displayed_score,
+                "URL signals": " · ".join(scan["observations"]) or "None identified",
+            }
+        st.table(pd.DataFrame(details))
+
+elif page == "Model evaluation":
+    section("Model evaluation", "Performance on held-out URLs from the PhiUSIIL dataset.")
+    scores=bundle.get("evaluation",{})
+    st.markdown(f"**Scanner model** · {model_name}")
+    cols=st.columns(3)
+    cols[0].metric("Held-out accuracy", f"{scores.get('Accuracy',0):.2%}")
+    cols[1].metric("Macro F1",f"{scores.get('Macro F1',0):.2%}")
+    cols[2].metric("Test URLs",f"{audit.get('test_records',0):,}")
+    st.markdown('<div class="pg-section-title">Model comparison</div>',unsafe_allow_html=True)
+    if RESULTS_PATH.exists():
+        scores_df=pd.read_csv(RESULTS_PATH)
+        for column in scores_df.columns.drop("Model"):
+            scores_df[column] = scores_df[column].map("{:.2%}".format)
+        st.dataframe(scores_df, hide_index=True, use_container_width=True)
+        st.caption("Model selection uses macro F1 on the validation split. The table reports results on a separate test split with different hostname groups.")
+    else:
+        st.warning("Model comparison file missing. Run scripts/TRAIN_MODEL.bat to regenerate it.")
+    report = json.loads(REPORT_PATH.read_text(encoding="utf-8")) if REPORT_PATH.exists() else {}
+    matrices = {
+        name: result["confusion_matrix_labels_0_1"]
+        for name, result in report.get("evaluation", {}).items()
+        if result.get("confusion_matrix_labels_0_1")
+    }
+    if matrices:
+        st.subheader("Error rates by model")
+        error_rates = []
+        for name, ((caught, missed), (false_alarms, cleared)) in matrices.items():
+            error_rates.extend([
+                {"Model": name, "Error": "Phishing URLs missed", "Rate": test_rate(missed, caught + missed)},
+                {"Model": name, "Error": "Legitimate URLs flagged", "Rate": test_rate(false_alarms, false_alarms + cleared)},
+            ])
+        # Keep a shared percentage axis so the two rates can be compared directly.
+        chart = alt.Chart(pd.DataFrame(error_rates)).mark_bar().encode(
+            x=alt.X("Rate:Q", title="Share of actual class", axis=alt.Axis(format=".0%")),
+            y=alt.Y("Model:N", title=None, sort=list(reversed(matrices))),
+            color=alt.Color("Error:N", legend=None),
+            tooltip=["Model:N", alt.Tooltip("Rate:Q", format=".2%")],
+        ).properties(height=104).facet(
+            row=alt.Row("Error:N", title=None, sort=["Phishing URLs missed", "Legitimate URLs flagged"])
+        )
+        st.altair_chart(chart, use_container_width=True)
+        st.caption("Misses are measured across actual phishing URLs. False alarms are measured across actual legitimate URLs.")
+
+        st.subheader("Confusion matrix")
+        models = list(matrices)
+        inspected_model = st.selectbox(
+            "Model to inspect", models, index=models.index(model_name) if model_name in matrices else 0
+        )
+        (caught, missed), (false_alarms, cleared) = matrices[inspected_model]
+        phishing_total = caught + missed
+        legitimate_total = false_alarms + cleared
+        errors, flags = st.columns(2)
+        errors.metric("Phishing URLs missed", f"{missed:,} / {phishing_total:,}")
+        flags.metric("Legitimate URLs flagged", f"{false_alarms:,} / {legitimate_total:,}")
+        matrix_view = st.radio("Matrix display", ("Counts", "Percent of actual class"), horizontal=True)
+        if matrix_view == "Counts":
+            caught_cell, missed_cell, false_alarm_cell, cleared_cell = (
+                f"{count:,}" for count in (caught, missed, false_alarms, cleared)
+            )
+        else:
+            rates = (test_rate(caught, phishing_total), test_rate(missed, phishing_total),
+                     test_rate(false_alarms, legitimate_total), test_rate(cleared, legitimate_total))
+            caught_cell, missed_cell, false_alarm_cell, cleared_cell = (
+                f"{rate:.2%}" if rate is not None else "—" for rate in rates
+            )
+        st.markdown(
+            '<table class="pg-matrix"><thead><tr><th scope="col">Actual class</th>'
+            '<th scope="col">Predicted phishing</th><th scope="col">Predicted legitimate</th>'
+            '</tr></thead><tbody>'
+            f'<tr><th scope="row">Phishing</th><td>{caught_cell}</td>'
+            f'<td class="pg-error">{missed_cell}</td></tr>'
+            f'<tr><th scope="row">Legitimate</th><td class="pg-error">{false_alarm_cell}</td>'
+            f'<td>{cleared_cell}</td></tr></tbody></table>',
+            unsafe_allow_html=True,
+        )
+        account_results = report["evaluation"][inspected_model].get("legitimate_account_paths")
+        if account_results is not None:
+            if account_results["total"]:
+                st.caption(
+                    f"Legitimate account-style URLs flagged: {account_results['flagged']:,} "
+                    f"of {account_results['total']:,} in the test set."
+                )
+            else:
+                st.caption("The test set has no legitimate account-page paths, so it cannot measure false alarms on signed-in pages.")
+    else:
+        st.info("Run scripts/TRAIN_MODEL.bat to generate the confusion matrices.")
+    if bundle.get("feature_importance"):
+        st.subheader("Scanner model feature importance")
+        importance=pd.Series(bundle["feature_importance"]).sort_values(ascending=False).head(10)
+        st.bar_chart(importance)
+        st.caption("Importance is global; it does not explain an individual prediction and does not establish causality.")
+    with st.expander("Dataset audit and model methodology"):
+        st.json(audit)
+    st.markdown('<div class="pg-note"><b>Important limitation:</b> All 134,850 legitimate records in the uploaded dataset begin with <code>https://www.</code>. To reduce this shortcut, feature extraction ignores the leading <code>www.</code> in measurements only. The reported benchmark applies to this dataset. Performance on current websites has yet to be measured.</div>',unsafe_allow_html=True)
+
+else:
+    section("Safety & help", "How to interpret a scan and verify a link before you use it.")
+    st.subheader("Verify a link")
+    st.markdown(
+        "1. **Read the hostname.** Check for misspellings and unfamiliar domains.\n"
+        "2. **Open the service separately.** Use its official app or a saved bookmark.\n"
+        "3. **Protect your credentials.** Keep passwords, OTPs, and payment details private."
+    )
+    with st.expander("What does the phishing score measure?"):
+        st.write("The risk score starts with the model's URL-pattern score. Recognized routes lower it, "
+                 "and webpage inspection warnings raise it. Use the percentage as a screening indicator.")
+    with st.expander("Does PhishGuard open the link?"):
+        st.write("The URL score uses address text. With webpage content enabled, PhishGuard requests static HTML and checks for password forms and suspicious submission destinations. It leaves JavaScript and page attachments unopened.")
+    with st.expander("Why might a legitimate link be flagged?"):
+        st.write("The training dataset has limited variety among legitimate links. "
+                 "Legitimate links with unfamiliar patterns can be misclassified.")

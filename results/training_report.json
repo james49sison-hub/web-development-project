@@ -1,0 +1,319 @@
+{
+  "dataset_audit": {
+    "source": "UCI PhiUSIIL Phishing URL Dataset (ID 967)",
+    "csv_filename": "PhiUSIIL_Phishing_URL_Dataset.csv",
+    "original_rows": 235795,
+    "original_distinct_urls": 235370,
+    "invalid_urls_dropped": 8,
+    "conflicting_label_urls_dropped": 0,
+    "usable_distinct_urls": 235362,
+    "class_distribution": {
+      "0": 100512,
+      "1": 134850
+    },
+    "feature_version": "3.1.0",
+    "feature_names": [
+      "url_length",
+      "hostname_length",
+      "dot_count",
+      "hyphen_count",
+      "at_count",
+      "question_count",
+      "equal_count",
+      "digit_count",
+      "https",
+      "ip_address",
+      "subdomain_count",
+      "suspicious_word_count",
+      "path_length",
+      "query_length",
+      "slash_count",
+      "special_char_count",
+      "has_port",
+      "has_punycode",
+      "double_slash_in_path",
+      "digit_ratio",
+      "has_path",
+      "path_depth",
+      "path_max_segment_length",
+      "path_extension",
+      "path_digit_ratio",
+      "path_percent_count",
+      "query_pair_count",
+      "hostname_digit_ratio",
+      "hostname_entropy",
+      "hostname_hyphens",
+      "hostname_max_label_length",
+      "hostname_vowel_ratio",
+      "hostname_digit_runs",
+      "suffix_length",
+      "suffix_com",
+      "suffix_org",
+      "suffix_net",
+      "suffix_other",
+      "uses_userinfo",
+      "has_fragment",
+      "longest_hex_run",
+      "path_has_nested_url"
+    ],
+    "label_mapping": {
+      "0": "Potentially phishing",
+      "1": "Likely legitimate"
+    },
+    "training_data_bias": {
+      "legitimate_original_records": 134850,
+      "legitimate_https_www_records": 134850,
+      "legitimate_non_root_paths": 0,
+      "warning": "Original dataset legitimate records overwhelmingly or entirely use the https://www. prefix. Model feature extraction ignores leading www to reduce this artifact; held-out accuracy still may not generalize to real websites."
+    },
+    "split_method": "GroupShuffleSplit by hostname with leading www removed; separate validation and test",
+    "train_records": 151123,
+    "validation_records": 37291,
+    "validation_unique_hosts": 35055,
+    "test_records": 46948,
+    "train_unique_hosts": 140217,
+    "test_unique_hosts": 43819,
+    "training_timestamp_utc": "2026-12-01T13:28:12.477499+00:00",
+    "best_model": "Gradient Boosting (regularized)",
+    "best_model_macro_f1": 0.9836713949502209,
+    "model_selection_criterion": "Highest validation macro F1 before evaluating the separate test set",
+    "validation_macro_f1": {
+      "Logistic Regression (original features)": 0.9647019315976506,
+      "Random Forest (original features)": 0.9724808378008144,
+      "Gradient Boosting (expanded features)": 0.9832813409945822,
+      "Gradient Boosting (regularized)": 0.9833116692959979,
+      "Gradient Boosting (hostname features)": 0.8061639268567242
+    },
+    "account_path_evaluation": {
+      "definition": "Legitimate URLs with a login, account, auth, mail, or inbox term in the path",
+      "candidate_sample_weight": null,
+      "train_examples": 0,
+      "validation_examples": 0,
+      "validation_flagged_by_model": {
+        "Logistic Regression (original features)": 0,
+        "Random Forest (original features)": 0,
+        "Gradient Boosting (expanded features)": 0,
+        "Gradient Boosting (regularized)": 0,
+        "Gradient Boosting (hostname features)": 0
+      }
+    },
+    "caution": "Raw model scores are not calibrated probabilities or safety guarantees."
+  },
+  "evaluation": {
+    "Logistic Regression (original features)": {
+      "confusion_matrix_labels_0_1": [
+        [
+          18937,
+          1083
+        ],
+        [
+          517,
+          26411
+        ]
+      ],
+      "legitimate_account_paths": {
+        "total": 0,
+        "flagged": 0
+      },
+      "classification_report": {
+        "Phishing": {
+          "precision": 0.9734244885370618,
+          "recall": 0.9459040959040959,
+          "f1-score": 0.9594669909307392,
+          "support": 20020.0
+        },
+        "Legitimate": {
+          "precision": 0.9606095875463737,
+          "recall": 0.9808006535947712,
+          "f1-score": 0.970600124949469,
+          "support": 26928.0
+        },
+        "accuracy": 0.9659197409900315,
+        "macro avg": {
+          "precision": 0.9670170380417178,
+          "recall": 0.9633523747494335,
+          "f1-score": 0.9650335579401041,
+          "support": 46948.0
+        },
+        "weighted avg": {
+          "precision": 0.9660742360475575,
+          "recall": 0.9659197409900315,
+          "f1-score": 0.9658526310614447,
+          "support": 46948.0
+        }
+      }
+    },
+    "Random Forest (original features)": {
+      "confusion_matrix_labels_0_1": [
+        [
+          19077,
+          943
+        ],
+        [
+          352,
+          26576
+        ]
+      ],
+      "legitimate_account_paths": {
+        "total": 0,
+        "flagged": 0
+      },
+      "classification_report": {
+        "Phishing": {
+          "precision": 0.9818827525863401,
+          "recall": 0.9528971028971029,
+          "f1-score": 0.9671728053943066,
+          "support": 20020.0
+        },
+        "Legitimate": {
+          "precision": 0.9657327664522694,
+          "recall": 0.9869281045751634,
+          "f1-score": 0.9762154021341856,
+          "support": 26928.0
+        },
+        "accuracy": 0.9724162903638067,
+        "macro avg": {
+          "precision": 0.9738077595193046,
+          "recall": 0.9699126037361332,
+          "f1-score": 0.9716941037642461,
+          "support": 46948.0
+        },
+        "weighted avg": {
+          "precision": 0.9726195927793567,
+          "recall": 0.9724162903638067,
+          "f1-score": 0.9723593744709758,
+          "support": 46948.0
+        }
+      }
+    },
+    "Gradient Boosting (expanded features)": {
+      "confusion_matrix_labels_0_1": [
+        [
+          19427,
+          593
+        ],
+        [
+          165,
+          26763
+        ]
+      ],
+      "legitimate_account_paths": {
+        "total": 0,
+        "flagged": 0
+      },
+      "classification_report": {
+        "Phishing": {
+          "precision": 0.9915781951817069,
+          "recall": 0.9703796203796203,
+          "f1-score": 0.9808643845299404,
+          "support": 20020.0
+        },
+        "Legitimate": {
+          "precision": 0.978322854218453,
+          "recall": 0.9938725490196079,
+          "f1-score": 0.98603640114951,
+          "support": 26928.0
+        },
+        "accuracy": 0.9838544772940274,
+        "macro avg": {
+          "precision": 0.9849505247000799,
+          "recall": 0.982126084699614,
+          "f1-score": 0.9834503928397251,
+          "support": 46948.0
+        },
+        "weighted avg": {
+          "precision": 0.9839753192027834,
+          "recall": 0.9838544772940274,
+          "f1-score": 0.9838309020287002,
+          "support": 46948.0
+        }
+      }
+    },
+    "Gradient Boosting (regularized)": {
+      "confusion_matrix_labels_0_1": [
+        [
+          19444,
+          576
+        ],
+        [
+          172,
+          26756
+        ]
+      ],
+      "legitimate_account_paths": {
+        "total": 0,
+        "flagged": 0
+      },
+      "classification_report": {
+        "Phishing": {
+          "precision": 0.991231647634584,
+          "recall": 0.9712287712287713,
+          "f1-score": 0.9811282672318095,
+          "support": 20020.0
+        },
+        "Legitimate": {
+          "precision": 0.978925801258598,
+          "recall": 0.993612596553773,
+          "f1-score": 0.9862145226686325,
+          "support": 26928.0
+        },
+        "accuracy": 0.9840674789128397,
+        "macro avg": {
+          "precision": 0.9850787244465911,
+          "recall": 0.9824206838912721,
+          "f1-score": 0.9836713949502209,
+          "support": 46948.0
+        },
+        "weighted avg": {
+          "precision": 0.9841733739868769,
+          "recall": 0.9840674789128397,
+          "f1-score": 0.9840455946238768,
+          "support": 46948.0
+        }
+      }
+    },
+    "Gradient Boosting (hostname features)": {
+      "confusion_matrix_labels_0_1": [
+        [
+          12984,
+          7036
+        ],
+        [
+          1194,
+          25734
+        ]
+      ],
+      "legitimate_account_paths": {
+        "total": 0,
+        "flagged": 0
+      },
+      "classification_report": {
+        "Phishing": {
+          "precision": 0.9157850190435887,
+          "recall": 0.6485514485514485,
+          "f1-score": 0.7593426516170536,
+          "support": 20020.0
+        },
+        "Legitimate": {
+          "precision": 0.7852914250839182,
+          "recall": 0.9556595365418895,
+          "f1-score": 0.8621394351569567,
+          "support": 26928.0
+        },
+        "accuracy": 0.8246996677174746,
+        "macro avg": {
+          "precision": 0.8505382220637534,
+          "recall": 0.8021054925466691,
+          "f1-score": 0.8107410433870051,
+          "support": 46948.0
+        },
+        "weighted avg": {
+          "precision": 0.8409377092935246,
+          "recall": 0.8246996677174746,
+          "f1-score": 0.8183038807889568,
+          "support": 46948.0
+        }
+      }
+    }
+  }
+}

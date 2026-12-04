@@ -1,0 +1,291 @@
+"""Train and evaluate PhishGuard against the original UCI dataset.
+
+Compare full-address and hostname features on hostname-disjoint partitions.
+Training, validation and test sets group www and apex hostname variants.
+"""
+from __future__ import annotations
+
+import json
+import re
+from datetime import datetime, timezone
+from pathlib import Path
+from urllib.parse import urlsplit
+
+import joblib
+import pandas as pd
+from sklearn.compose import make_column_transformer
+from sklearn.ensemble import HistGradientBoostingClassifier, RandomForestClassifier
+from sklearn.linear_model import LogisticRegression
+from sklearn.metrics import (
+    accuracy_score, classification_report, confusion_matrix,
+    f1_score, precision_score, recall_score,
+)
+from sklearn.model_selection import GroupShuffleSplit
+from sklearn.pipeline import make_pipeline
+from sklearn.preprocessing import StandardScaler
+
+from src.url_features import BASE_FEATURE_NAMES, FEATURE_NAMES, FEATURE_VERSION, extract_features, normalize_url
+
+BASE_DIR = Path(__file__).resolve().parents[1]
+DATA_DIR = BASE_DIR / "data"
+MODEL_DIR = BASE_DIR / "models"
+RESULTS_DIR = BASE_DIR / "results"
+SOURCE = "UCI PhiUSIIL Phishing URL Dataset (ID 967)"
+MIN_ORIGINAL_RECORDS = 5001  # Instructions say MORE THAN 5,000.
+ACCOUNT_PATH = re.compile(r"(?:^|[/_.-])(?:log-?in|sign-?in|accounts?|auth|mail|inbox)(?=$|[/_.-])", re.IGNORECASE)
+ACCOUNT_WEIGHT = 3.0
+HOSTNAME_FEATURES = [
+    "hostname_length", "ip_address", "subdomain_count", "has_punycode",
+    "hostname_digit_ratio", "hostname_entropy", "hostname_hyphens", "hostname_max_label_length",
+    "hostname_vowel_ratio", "hostname_digit_runs", "suffix_length", "suffix_com", "suffix_org",
+    "suffix_net", "suffix_other",
+]
+
+
+def find_csv() -> Path:
+    files = list(DATA_DIR.rglob("PhiUSIIL_Phishing_URL_Dataset.csv")) if DATA_DIR.exists() else []
+    if len(files) != 1:
+        raise FileNotFoundError(
+            "Place exactly one original PhiUSIIL_Phishing_URL_Dataset.csv "
+            "inside the data/ folder (or a subfolder)."
+        )
+    return files[0]
+
+
+def load_dataset(csv_path: Path):
+    raw = pd.read_csv(csv_path, usecols=["URL", "label"])
+    original_rows = len(raw)
+    unique_raw = int(raw["URL"].nunique(dropna=True))
+    # Honest dataset-quality audit: all class-1 examples in the supplied
+    # PhiUSIIL CSV have the same https://www. URL prefix, a domain-format bias.
+    all_legitimate = raw[pd.to_numeric(raw["label"], errors="coerce") == 1]["URL"].dropna().astype(str)
+    www_count = int(all_legitimate.str.lower().str.startswith("https://www.").sum())
+    if original_rows < MIN_ORIGINAL_RECORDS or unique_raw < MIN_ORIGINAL_RECORDS:
+        raise ValueError("The original dataset needs MORE THAN 5,000 distinct real URLs.")
+
+    clean = raw.dropna(subset=["URL", "label"]).copy()
+    clean["label"] = pd.to_numeric(clean["label"], errors="coerce")
+    clean = clean[clean["label"].isin([0, 1])].copy()
+    clean["label"] = clean["label"].astype(int)
+
+    records = []
+    invalid = 0
+    for url, label in clean[["URL", "label"]].itertuples(index=False, name=None):
+        try:
+            normalized = normalize_url(str(url))
+            features = extract_features(normalized)
+            hostname = (urlsplit(normalized).hostname or "").lower().removeprefix("www.")
+            records.append((normalized, label, hostname, features))
+        except (ValueError, TypeError):
+            invalid += 1
+
+    if not records:
+        raise ValueError("No URLs passed validation.")
+
+    usable = pd.DataFrame(records, columns=["URL", "label", "hostname", "features"])
+    conflicts = usable.groupby("URL")["label"].nunique()
+    conflict_urls = set(conflicts[conflicts > 1].index)
+    conflicting = len(conflict_urls)
+    usable = usable[~usable["URL"].isin(conflict_urls)]
+    usable = usable.drop_duplicates(subset="URL", keep="first")
+    usable = usable.reset_index(drop=True)
+
+    if len(usable) < MIN_ORIGINAL_RECORDS:
+        raise ValueError(
+            f"Only {len(usable)} distinct valid URLs remain; more than 5,000 are required."
+        )
+    if usable["label"].nunique() != 2:
+        raise ValueError("Dataset must contain both label 0 (phishing) and 1 (legitimate).")
+
+    X = pd.DataFrame.from_records(usable["features"], columns=FEATURE_NAMES)
+    y = usable["label"].reset_index(drop=True)
+    groups = usable["hostname"].reset_index(drop=True)
+    legitimate_paths = usable.loc[y.eq(1), "URL"].map(lambda url: urlsplit(url).path)
+    audit = {
+        "source": SOURCE,
+        "csv_filename": csv_path.name,
+        "original_rows": original_rows,
+        "original_distinct_urls": unique_raw,
+        "invalid_urls_dropped": invalid,
+        "conflicting_label_urls_dropped": conflicting,
+        "usable_distinct_urls": len(usable),
+        "class_distribution": {str(k): int(v) for k, v in y.value_counts().sort_index().items()},
+        "feature_version": FEATURE_VERSION,
+        "feature_names": FEATURE_NAMES,
+        "label_mapping": {"0": "Potentially phishing", "1": "Likely legitimate"},
+        "training_data_bias": {
+            "legitimate_original_records": int(len(all_legitimate)),
+            "legitimate_https_www_records": www_count,
+            "legitimate_non_root_paths": int((~legitimate_paths.isin(["", "/"])).sum()),
+            "warning": "Original dataset legitimate records overwhelmingly or entirely use the https://www. prefix. "
+                       "Model feature extraction ignores leading www to reduce this artifact; "
+                       "held-out accuracy still may not generalize to real websites.",
+        },
+    }
+    account_paths = usable["URL"].map(lambda url: bool(ACCOUNT_PATH.search(urlsplit(url).path)))
+    return X, y, groups, account_paths, audit
+
+
+def choose_domain_disjoint_holdout(X, y, groups, seed):
+    splitter = GroupShuffleSplit(n_splits=15, test_size=0.20, random_state=seed)
+    for train_ids, test_ids in splitter.split(X, y, groups):
+        if y.iloc[train_ids].nunique() == 2 and y.iloc[test_ids].nunique() == 2:
+            return train_ids, test_ids
+    raise ValueError("Cannot create a domain-disjoint split with both classes.")
+
+
+def main():
+    csv_path = find_csv()
+    MODEL_DIR.mkdir(parents=True, exist_ok=True)
+    RESULTS_DIR.mkdir(parents=True, exist_ok=True)
+    print("\n🛡️ PHISHGUARD 3.1 — MODEL TRAINING")
+    print("Dataset:", csv_path)
+    print(f"Extracting {len(FEATURE_NAMES)} URL-only features...")
+    X, y, groups, account_paths, audit = load_dataset(csv_path)
+    development_idx, test_idx = choose_domain_disjoint_holdout(X, y, groups, seed=42)
+    fit_idx, validation_idx = choose_domain_disjoint_holdout(
+        X.iloc[development_idx], y.iloc[development_idx], groups.iloc[development_idx], seed=43,
+    )
+    train_idx = development_idx[fit_idx]
+    validation_idx = development_idx[validation_idx]
+    X_validation, y_validation = X.iloc[validation_idx], y.iloc[validation_idx]
+    partitions = [set(groups.iloc[idx]) for idx in (train_idx, validation_idx, test_idx)]
+    for index, hosts in enumerate(partitions):
+        if any(hosts & previous for previous in partitions[:index]):
+            raise RuntimeError("Hostname groups overlap between splits.")
+    X_train, X_test = X.iloc[train_idx], X.iloc[test_idx]
+    y_train, y_test = y.iloc[train_idx], y.iloc[test_idx]
+    train_accounts = account_paths.iloc[train_idx] & y_train.eq(1)
+    validation_accounts = account_paths.iloc[validation_idx] & y_validation.eq(1)
+    test_accounts = account_paths.iloc[test_idx] & y_test.eq(1)
+    audit.update({
+        "split_method": "GroupShuffleSplit by hostname with leading www removed; separate validation and test",
+        "train_records": len(train_idx),
+        "validation_records": len(validation_idx),
+        "validation_unique_hosts": len(partitions[1]),
+        "test_records": len(test_idx),
+        "train_unique_hosts": int(groups.iloc[train_idx].nunique()),
+        "test_unique_hosts": int(groups.iloc[test_idx].nunique()),
+        "training_timestamp_utc": datetime.now(timezone.utc).isoformat(),
+    })
+    print("Records:", audit["usable_distinct_urls"],
+          "| Train:", len(train_idx), "| Test:", len(test_idx))
+
+    def original_features():
+        return make_column_transformer(("passthrough", BASE_FEATURE_NAMES))
+
+    def gradient_boosting():
+        return HistGradientBoostingClassifier(
+            max_iter=250, max_leaf_nodes=31, learning_rate=0.12, random_state=42,
+            early_stopping=False,
+        )
+
+    weighted_name = "Gradient Boosting (account-weighted)"
+    candidates = {
+        "Logistic Regression (original features)": make_pipeline(
+            original_features(), StandardScaler(),
+            LogisticRegression(max_iter=1500, class_weight="balanced", random_state=42),
+        ),
+        "Random Forest (original features)": make_pipeline(
+            original_features(),
+            RandomForestClassifier(
+                n_estimators=120, min_samples_leaf=3,
+                class_weight="balanced_subsample", random_state=42, n_jobs=4,
+            ),
+        ),
+        "Gradient Boosting (expanded features)": gradient_boosting(),
+        "Gradient Boosting (regularized)": HistGradientBoostingClassifier(
+            max_iter=420, max_leaf_nodes=63, min_samples_leaf=25, l2_regularization=0.5,
+            learning_rate=0.08, random_state=42, early_stopping=False,
+        ),
+        "Gradient Boosting (hostname features)": make_pipeline(
+            make_column_transformer(("passthrough", HOSTNAME_FEATURES)), gradient_boosting(),
+        ),
+    }
+    if train_accounts.any():
+        candidates[weighted_name] = gradient_boosting()
+    validation_f1 = {}
+    validation_account_flags = {}
+    for name, algorithm in candidates.items():
+        print(f"Training: {name} ...", flush=True)
+        if name == weighted_name:
+            weights = train_accounts.map({True: ACCOUNT_WEIGHT, False: 1.0})
+            algorithm.fit(X_train, y_train, sample_weight=weights)
+        else:
+            algorithm.fit(X_train, y_train)
+        predicted = algorithm.predict(X_validation)
+        validation_f1[name] = f1_score(y_validation, predicted, average="macro")
+        validation_account_flags[name] = int((predicted[validation_accounts.to_numpy()] == 0).sum())
+    winner_name = max(validation_f1, key=validation_f1.get)
+    winner = candidates[winner_name]
+    records = []
+    details = {}
+    for name, algorithm in candidates.items():
+        pred = algorithm.predict(X_test)
+        scores = {
+            "Model": name,
+            "Accuracy": float(accuracy_score(y_test, pred)),
+            "Precision": float(precision_score(y_test, pred, pos_label=0, zero_division=0)),
+            "Recall": float(recall_score(y_test, pred, pos_label=0, zero_division=0)),
+            "Phishing F1": float(f1_score(y_test, pred, pos_label=0, zero_division=0)),
+            "Macro F1": float(f1_score(y_test, pred, average="macro", zero_division=0)),
+        }
+        print(pd.Series(scores).to_string())
+        records.append(scores)
+        details[name] = {
+            "confusion_matrix_labels_0_1": confusion_matrix(y_test, pred, labels=[0, 1]).tolist(),
+            "legitimate_account_paths": {
+                "total": int(test_accounts.sum()),
+                "flagged": int((pred[test_accounts.to_numpy()] == 0).sum()),
+            },
+            "classification_report": classification_report(
+                y_test, pred, labels=[0, 1], target_names=["Phishing", "Legitimate"],
+                zero_division=0, output_dict=True,
+            ),
+        }
+
+    comparison = pd.DataFrame(records).sort_values("Macro F1", ascending=False)
+    winner_scores = comparison.set_index("Model").loc[winner_name]
+    audit["best_model"] = winner_name
+    audit["best_model_macro_f1"] = float(winner_scores["Macro F1"])
+    audit["model_selection_criterion"] = "Highest validation macro F1 before evaluating the separate test set"
+    audit["validation_macro_f1"] = validation_f1
+    audit["account_path_evaluation"] = {
+        "definition": "Legitimate URLs with a login, account, auth, mail, or inbox term in the path",
+        "candidate_sample_weight": ACCOUNT_WEIGHT if weighted_name in candidates else None,
+        "train_examples": int(train_accounts.sum()),
+        "validation_examples": int(validation_accounts.sum()),
+        "validation_flagged_by_model": validation_account_flags,
+    }
+    audit["caution"] = "Raw model scores are not calibrated probabilities or safety guarantees."
+
+    feature_importance = None
+    if hasattr(winner, "feature_importances_"):
+        feature_importance = {
+            name: float(importance)
+            for name, importance in zip(FEATURE_NAMES, winner.feature_importances_)
+        }
+    bundle = {
+        "model": winner,
+        "model_name": winner_name,
+        "feature_names": FEATURE_NAMES,
+        "feature_version": FEATURE_VERSION,
+        "class_names": {0: "Potentially phishing", 1: "Likely legitimate"},
+        "dataset_name": csv_path.name,
+        "evaluation": {k: float(v) for k, v in winner_scores.items()},
+        "dataset_audit": audit,
+        "feature_importance": feature_importance,
+    }
+    joblib.dump(bundle, MODEL_DIR / "phishguard_model.joblib")
+    comparison.to_csv(RESULTS_DIR / "model_comparison.csv", index=False)
+    with (RESULTS_DIR / "training_report.json").open("w", encoding="utf-8") as output:
+        json.dump({"dataset_audit": audit, "evaluation": details}, output, indent=2)
+    print("\nBest model:", winner_name)
+    print("Saved: models/phishguard_model.joblib")
+    print("Saved: results/model_comparison.csv")
+    print("Saved: results/training_report.json")
+    print("Start the app using START_PHISHGUARD.bat (Windows) or python -m streamlit run app/app.py")
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,49 @@
+PHISHGUARD 3.1
+==============
+
+1. Right-click the ZIP and choose Extract All.
+2. Open the extracted PhishGuard folder.
+3. Double-click START_PHISHGUARD.bat. The first launch installs packages;
+   it needs internet access and Python 3.11 or 3.12.
+4. Open http://localhost:8501 if the browser does not open automatically.
+   Keep the launcher window open while using the app.
+
+The trained model is included. To train again, double-click scripts/TRAIN_MODEL.bat.
+scripts/CHECK_PROJECT.bat checks the dataset, model and sample predictions.
+
+VS Code alternative
+Open the extracted PhishGuard folder, use a terminal and run:
+  python -m pip install -r src/requirements.txt
+  python -m streamlit run app/app.py
+
+The app analyzes URL text offline. The score comes from the model, while
+the evaluation page describes its performance on the supplied dataset.
+Common Gmail and Google Accounts routes receive a low risk score unless
+webpage inspection reports a warning. The original score is in Technical details.
+
+Select Enter PhishGuard on the welcome screen. From Home, choose Scan a link
+or scan a QR code. In the URL scanner,
+Open Try an example, choose a sample, and select Load example before scanning.
+The URL details tab shows any web addresses found in query parameters.
+Enable Check webpage content to request the page's HTML over the internet.
+If the inspection cannot finish, the result shows Incomplete check and a
+URL-only risk score. Webpage inspection reads up to 2 MB of static HTML.
+The Webpage inspection tab includes any HTTP redirects seen during the check.
+It also reports adult ratings and possible 18+ age prompts found in the HTML.
+The content panel reports password-form signals separately from the URL
+score. It checks static HTML.
+
+Use QR Code Scanner to upload a PNG or JPEG of one QR code. PhishGuard
+identifies the content type. For HTTP or HTTPS links, it also shows the
+hostname, URL signals, and phishing score without opening the link.
+Enable Check webpage content before scanning a QR code to inspect the decoded
+website. The result includes Webpage inspection and Technical details tabs.
+To open PhishGuard on a phone connected to the same Wi-Fi, scan the ready-made
+code under Open PhishGuard on your phone. Use the terminal's Network URL if
+you need to change the address shown above the code.
+
+On this computer, open PhishGuard through localhost. URL and QR scan summaries
+save automatically and are available in Saved scans without a password.
+Use Delete one scan to remove an individual URL or QR entry.
+The SQLite database is stored in the current Windows user's LocalAppData.
+Sessions using the Wi-Fi link have their own temporary results.
