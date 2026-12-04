@@ -8,6 +8,7 @@ URL_HINTS = {
     "gambling": re.compile(r"\b(?:casino|gambling|sportsbook|sports betting|bet[0-9]+|[0-9]+bet)\b"),
     "adult": re.compile(r"\b(?:porn|pornography|xxx|nsfw|adult content|adult videos)\b"),
 }
+COMPOUND_CASINO_HOST = re.compile(r"\b(?:casino[a-z0-9]+|[a-z0-9]+casino)\b")
 PAGE_HINTS = {
     "gambling": re.compile(
         r"\b(?:online casino|online gambling|sportsbook|sports betting|bet on sports|"
@@ -33,7 +34,7 @@ def url_category_signals(url: str) -> set[str]:
         category for category, pattern in URL_HINTS.items()
         if pattern.search(host) or pattern.search(path)
     }
-    if hostname.endswith(".bet"):
+    if hostname.endswith(".bet") or COMPOUND_CASINO_HOST.search(host):
         signals.add("gambling")
     if hostname.endswith((".adult", ".sex")):
         signals.add("adult")
