@@ -9,10 +9,12 @@ from time import monotonic
 from urllib.parse import quote, urldefrag, urljoin, urlsplit
 
 from src.age_rating import inspect_age_rating
+from src.site_categories import metadata_category_signals
 from src.url_features import normalize_url
 
 MAX_BYTES = 2 * 1024 * 1024
 REDIRECTS = {301, 302, 303, 307, 308}
+CATEGORY_META_FIELDS = {"description", "og:title", "og:description", "twitter:title", "twitter:description"}
 
 
 def inspection_limit_notice(page_check: dict) -> str:
@@ -31,9 +33,17 @@ class PageParser(HTMLParser):
         self.forms = []
         self.has_password = False
         self.base = None
+        self.category_signals = set()
+        self.title_parts = None
 
     def handle_starttag(self, tag, attrs):
         attrs = dict(attrs)
+        if tag == "title":
+            self.title_parts = []
+        if tag == "meta":
+            field = (attrs.get("name") or attrs.get("property") or "").strip().lower()
+            if field in CATEGORY_META_FIELDS:
+                self.category_signals.update(metadata_category_signals(attrs.get("content") or ""))
         if tag == "base" and self.base is None and attrs.get("href"):
             self.base = attrs["href"]
         if tag == "form":
@@ -47,11 +57,18 @@ class PageParser(HTMLParser):
             self.form.setdefault("overrides", []).append(attrs["formaction"])
 
     def handle_endtag(self, tag):
+        if tag == "title" and self.title_parts is not None:
+            self.category_signals.update(metadata_category_signals("".join(self.title_parts)))
+            self.title_parts = None
         if tag == "form":
             self.form = None
 
+    def handle_data(self, data):
+        if self.title_parts is not None:
+            self.title_parts.append(data)
 
-def inspect_html(html, url):
+
+def _inspect_page_html(html, url):
     page = PageParser()
     page.feed(html)
     page.close()
@@ -73,7 +90,12 @@ def inspect_html(html, url):
                 checks.add("A password form can submit to a different hostname.")
     if page.has_password and urlsplit(url).scheme == "http":
         checks.add("The page loads a password field over unencrypted HTTP.")
-    return sorted(checks) + findings, bool(checks)
+    return sorted(checks) + findings, bool(checks), sorted(page.category_signals)
+
+
+def inspect_html(html, url):
+    findings, warning, _ = _inspect_page_html(html, url)
+    return findings, warning
 
 
 def request_page(url, deadline):
@@ -156,11 +178,12 @@ def scan_page(url):
                 raise TimeoutError
             destination, html, truncated, http_status = request_page(url, deadline)
             if html is not None:
-                findings, warning = inspect_html(html, url)
+                findings, warning, content_categories = _inspect_page_html(html, url)
                 status = "Credential form warning" if warning else "No high-risk credential signals found"
                 return {"status": status, "findings": findings, "warning": warning,
                         "hostname": urlsplit(url).hostname, "truncated": truncated, "redirects": redirects,
-                        "age_rating": inspect_age_rating(html), "html_limit_bytes": MAX_BYTES}
+                        "age_rating": inspect_age_rating(html), "html_limit_bytes": MAX_BYTES,
+                        "content_categories": content_categories}
 
             source = urlsplit(url)
             hop = {

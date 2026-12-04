@@ -21,7 +21,7 @@ if str(ROOT) not in sys.path:
 
 from src.age_rating import AGE_RATING_LABELS
 from src.inference import (
-    RiskAssessment, assess_risk, explain_risk_score, format_model_score,
+    RiskAssessment, assess_risk, assess_site_indicators, explain_risk_score, format_model_score,
     plain_text_report, safe_csv, url_only_risk_score,
 )
 from src.local_scan_history import clear_history, delete_scan, list_scans, save_scan
@@ -181,6 +181,22 @@ def show_score_explanation(scan: dict, assessment: RiskAssessment) -> None:
             for observation in scan["observations"]:
                 st.markdown(f"- {observation}")
         st.caption("The model combines URL features into one score. The percentage is a screening indicator.")
+
+
+def show_site_indicators(scan: dict, assessment: RiskAssessment) -> None:
+    with st.container(border=True):
+        st.markdown("**Site indicators**")
+        for indicator in assess_site_indicators(scan):
+            st.markdown(f"**{indicator.category}** — {indicator.status}")
+            if indicator.evidence:
+                st.caption(indicator.evidence)
+        if assessment.inspection_status == "Not requested":
+            st.caption("These indicators use the URL and phishing result. Enable Check webpage content for HTML clues.")
+        elif assessment.inspection_status == "Incomplete":
+            st.caption("These indicators use the URL and any HTML available before inspection stopped.")
+        else:
+            st.caption("These indicators use the URL, phishing result, and clues from static HTML.")
+        st.caption("Site indicators are separate from the phishing score.")
 
 
 def show_technical_details(scan: dict) -> None:
@@ -360,7 +376,9 @@ if page == "URL scanner":
         age_rating = (page_check or {}).get("age_rating")
         age_signal_found = age_rating in {"adult_rating", "age_gate"}
         age_status = "Signal found" if age_signal_found else "Unknown" if age_rating else "Not checked"
-        result_class = {"Unsafe": "risk", "Inconclusive": "incomplete", "Safe": "low"}[assessment.safety_label]
+        result_class = {
+            "Unsafe": "risk", "Inconclusive": "incomplete", "Use caution": "caution", "Safe": "safe",
+        }[assessment.safety_label]
         if assessment.inspection_warning:
             description = "Review the warning in Webpage inspection."
         elif assessment.inspection_status == "Incomplete":
@@ -369,6 +387,8 @@ if page == "URL scanner":
             description = "The HTTPS hostname and route match a known Google page. Only open links you trust."
         elif assessment.safety_label == "Unsafe":
             description = "Verify the destination before sharing personal information."
+        elif assessment.safety_label == "Use caution":
+            description = "Review the score explanation and verify the destination."
         else:
             description = "No phishing warning was found in the checks performed. Only open links you trust."
         if assessment.score is None:
@@ -398,6 +418,7 @@ if page == "URL scanner":
             '</dl></section>',
             unsafe_allow_html=True,
         )
+        show_site_indicators(scan, assessment)
         show_score_explanation(scan, assessment)
         details, webpage, technical = st.tabs(("URL details", "Webpage inspection", "Technical details"))
         with details:
@@ -525,6 +546,7 @@ elif page == "QR Code Scanner":
         else:
             score_column.metric("Phishing risk score", assessment.displayed_score)
         st.caption(f"Webpage inspection: {assessment.inspection_status}")
+        show_site_indicators(scan, assessment)
         show_score_explanation(scan, assessment)
 
         link_details, webpage, technical = st.tabs(("Link details", "Webpage inspection", "Technical details"))

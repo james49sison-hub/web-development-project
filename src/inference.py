@@ -8,6 +8,7 @@ from urllib.parse import SplitResult, parse_qsl, urlsplit
 import pandas as pd
 from src.age_rating import AGE_RATING_LABELS
 from src.page_scan import inspection_limit_notice
+from src.site_categories import url_category_signals
 from src.url_features import FEATURE_NAMES, explain_url_signals, extract_features, normalize_url
 
 
@@ -19,6 +20,7 @@ GOOGLE_SERVICE_HOSTS = {
 }
 KNOWN_ROUTE_MAX_RISK = 0.05
 INSPECTION_WARNING_MIN_RISK = 0.90
+SAFE_SCORE_MAX = 0.05
 
 
 class RiskAssessment(NamedTuple):
@@ -27,19 +29,20 @@ class RiskAssessment(NamedTuple):
     inspection_warning: bool
     outside_service: bool
     inspection_status: str
-    safety_label: str
+    safety_level: str
 
     @property
     def displayed_score(self) -> str:
         return format_model_score(self.score) if self.score is not None else "Unavailable"
 
     @property
-    def safety_level(self) -> str:
+    def safety_label(self) -> str:
         return {
-            "Safe": "Low phishing risk",
-            "Unsafe": "High phishing risk",
-            "Inconclusive": "Undetermined",
-        }[self.safety_label]
+            "Safe": "Safe",
+            "Low phishing risk": "Use caution",
+            "High phishing risk": "Unsafe",
+            "Undetermined": "Inconclusive",
+        }[self.safety_level]
 
 
 def url_only_risk_score(scan: dict) -> float:
@@ -74,12 +77,50 @@ def assess_risk(scan: dict) -> RiskAssessment:
         verdict = "Incomplete check"
 
     if inspection_warning or (scan["prediction"] == 0 and not recognized_route):
-        safety_label = "Unsafe"
+        safety_level = "High phishing risk"
     elif incomplete:
-        safety_label = "Inconclusive"
+        safety_level = "Undetermined"
+    elif score is not None and score <= SAFE_SCORE_MAX and not scan.get("observations"):
+        safety_level = "Safe"
     else:
-        safety_label = "Safe"
-    return RiskAssessment(score, verdict, inspection_warning, outside_service, inspection_status, safety_label)
+        safety_level = "Low phishing risk"
+    return RiskAssessment(score, verdict, inspection_warning, outside_service, inspection_status, safety_level)
+
+
+class SiteIndicator(NamedTuple):
+    category: str
+    status: str
+    evidence: str
+
+
+def assess_site_indicators(scan: dict) -> list[SiteIndicator]:
+    page_check = scan.get("page_check") or {}
+    url_signals = url_category_signals(scan["normalized_url"])
+    page_signals = page_check.get("content_categories", ())
+    indicators = []
+    for key, category, possible in (
+        ("gambling", "Gambling", "Possible gambling"),
+        ("adult", "NSFW / adult", "Possible adult content"),
+        ("scam", "Scam", "Possible scam"),
+    ):
+        evidence = []
+        status = possible
+        if key in url_signals:
+            evidence.append("The hostname or URL path includes a related term.")
+        if key in page_signals:
+            evidence.append("The page title or description contains a related phrase.")
+        if key == "adult" and page_check.get("age_rating") == "adult_rating":
+            status = "Declared adult rating"
+            evidence.append("The page labels itself as adult content.")
+        if key == "scam":
+            if scan["prediction"] == 0 and not scan.get("recognized_service_route"):
+                evidence.append("The URL model flagged a possible phishing attempt.")
+            if page_check.get("warning"):
+                evidence.append("Webpage inspection flagged a credential form.")
+        indicators.append(SiteIndicator(
+            category, status if evidence else "No signals found", " ".join(evidence),
+        ))
+    return indicators
 
 
 def google_service_identity(parts: SplitResult) -> tuple[str | None, str | None]:
@@ -212,10 +253,32 @@ def explain_risk_score(scan: dict, assessment: RiskAssessment) -> list[str]:
             f"PhishGuard caps its URL-only score at {format_model_score(KNOWN_ROUTE_MAX_RISK)}."
         )
 
-    if assessment.score is None:
-        explanation.append("Webpage inspection was incomplete, so the displayed score uses URL analysis only.")
+    if assessment.inspection_status == "Incomplete":
+        page_check = scan["page_check"]
+        reason = page_check.get("reason") or inspection_limit_notice(page_check)
+        explanation.append(f"Webpage inspection was incomplete. {reason}")
+        if assessment.safety_level == "Undetermined":
+            explanation.append(
+                "The URL scan did not flag phishing, and the webpage check could not finish. "
+                "The displayed percentage covers the URL only."
+            )
+        elif assessment.score is None:
+            explanation.append("The URL scan still flagged phishing. The displayed percentage covers the URL only.")
     elif assessment.inspection_status == "Not requested":
         explanation.append("Webpage inspection was off for this scan.")
+    if assessment.safety_level == "Safe":
+        explanation.append(
+            f"The Safe level means the assessed score was {format_model_score(SAFE_SCORE_MAX)} or lower "
+            "and the scan raised no phishing alert or visible URL warning."
+        )
+    elif assessment.safety_level == "Low phishing risk":
+        if scan.get("observations"):
+            explanation.append("The scan found no strong phishing warning, but the URL showed visible warning signs.")
+        else:
+            explanation.append(
+                f"The scan found no strong phishing warning, but the unrounded score was above the "
+                f"{format_model_score(SAFE_SCORE_MAX)} Safe cutoff."
+            )
     return explanation
 
 
@@ -233,6 +296,10 @@ def safe_csv(frame: pd.DataFrame) -> bytes:
 def plain_text_report(scan: dict, model_name: str) -> str:
     assessment = assess_risk(scan)
     score_explanation = "\n".join(explain_risk_score(scan, assessment))
+    site_indicators = "\n".join(
+        f"{indicator.category}: {indicator.status}. {indicator.evidence}".rstrip()
+        for indicator in assess_site_indicators(scan)
+    )
     obs = "\n".join("- " + item for item in scan["observations"])
     if not obs:
         obs = "- No selected lexical warning signs detected."
@@ -283,6 +350,7 @@ def plain_text_report(scan: dict, model_name: str) -> str:
         f"Raw phishing model score: {format_model_score(scan['score'])}\n"
         f"Model: {model_name}\n\n"
         f"WHY THIS SCORE?\n{score_explanation}\n\n"
+        f"SITE INDICATORS\n{site_indicators}\n\n"
         "OBSERVABLE URL CHARACTERISTICS (not explanations of the model)\n"
         f"{obs}\n\n"
         f"EMBEDDED LINKS IN QUERY PARAMETERS\n{embedded}\n"
