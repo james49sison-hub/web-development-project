@@ -4,6 +4,7 @@ from __future__ import annotations
 from html import escape
 from pathlib import Path
 import json
+import os
 import re
 import sqlite3
 import sys
@@ -32,6 +33,7 @@ from src.url_features import FEATURE_NAMES, FEATURE_VERSION
 MODEL_PATH = ROOT / "models" / "phishguard_model.joblib"
 RESULTS_PATH = ROOT / "results" / "model_comparison.csv"
 REPORT_PATH = ROOT / "results" / "training_report.json"
+BROWSER_HISTORY_ENABLED = os.environ.get("VERCEL") == "1"
 PAGES = ("Home", "URL scanner", "QR Code Scanner", "Compare URLs", "Saved scans", "Model evaluation", "Safety & help")
 EXAMPLE_URL = "https://example.com/account"
 SCAN_EXAMPLES = {
@@ -126,6 +128,50 @@ def show_scan_save_status(scan: dict, source: str, history_available: bool) -> N
             save_scan_to_history(scan, source, history_available)
     if scan.get("saved_to_local_history"):
         st.caption("Saved to your history.")
+
+
+@st.cache_resource
+def browser_history_component():
+    script = Path(__file__).with_name("browser_scan_history.js").read_text(encoding="utf-8")
+    return st.components.v2.component(
+        "browser_scan_history",
+        html='<div class="browser-history"></div>',
+        css="""
+            .browser-history { font: inherit; color: var(--st-text-color); }
+            p { margin: 0; }
+            p[role="status"]:empty { display: none; }
+            p[role="status"] { font-size: .875rem; }
+            ul { list-style: none; padding: 0; margin: .5rem 0; }
+            li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+                gap: .65rem; padding: .75rem 0; border-bottom: 1px solid var(--st-border-color, #d9dee5); }
+            li div { overflow-wrap: anywhere; min-width: 0; }
+            li p { font-size: .875rem; }
+            button { font: inherit; color: inherit; background: transparent;
+                border: 1px solid var(--st-border-color, #777); border-radius: 6px;
+                padding: .25rem .65rem; cursor: pointer; }
+            details { margin-top: .75rem; }
+            details p { margin: .5rem 0; }
+            summary { cursor: pointer; }
+        """,
+        js=script,
+    )
+
+
+def save_scan_in_browser(scan: dict, source: str) -> None:
+    assessment = assess_risk(scan)
+    url_only = assessment.score is None
+    browser_history_component()(
+        key=f"save_browser_{source}",
+        data={"scan": {
+            "id": uuid4().hex,
+            "timestamp": scan["timestamp_utc"],
+            "source": source,
+            "hostname": scan["hostname"],
+            "safetyLevel": assessment.safety_level,
+            "scoreLabel": "URL-only risk score" if url_only else "Phishing risk score",
+            "score": format_model_score(url_only_risk_score(scan)) if url_only else assessment.displayed_score,
+        }},
+    )
 
 
 def show_webpage_inspection(page_check: dict | None, assessment: RiskAssessment) -> None:
@@ -272,7 +318,7 @@ if page == "Home":
     st.caption("PhishGuard uses a model trained on URL patterns. A low score cannot verify a site’s safety.")
     st.stop()
 
-history_available = local_saved_history_available()
+history_available = not BROWSER_HISTORY_ENABLED and local_saved_history_available()
 if history_available and not st.session_state.get("local_history_initialized", False):
     for previous_scan in reversed(st.session_state.get("scan_history", [])):
         save_scan_to_history(previous_scan, "URL", history_available)
@@ -281,6 +327,12 @@ if history_available and not st.session_state.get("local_history_initialized", F
     st.session_state.local_history_initialized = True
 
 if page == "Saved scans":
+    if BROWSER_HISTORY_ENABLED:
+        section("Saved scans", "Review the last 50 URL and QR scans saved in this browser.")
+        st.caption("Only hostnames and scan summaries are saved. Use the same browser and site address to see them again.")
+        browser_history_component()(key="view_browser_history", data={})
+        st.stop()
+
     section("Saved scans", "Review the URL and QR scan summaries saved on this computer.")
     if not history_available:
         st.info("Open PhishGuard through localhost on the computer running it to view saved scans.")
@@ -465,6 +517,8 @@ if page == "URL scanner":
             mime="text/plain",
         )
         show_scan_save_status(scan, "URL", history_available)
+        if submitted and BROWSER_HISTORY_ENABLED:
+            save_scan_in_browser(scan, "URL")
 
 elif page == "QR Code Scanner":
     section("QR Code Scanner", "Identify what a QR code contains and check web links with optional webpage inspection.")
@@ -581,6 +635,8 @@ elif page == "QR Code Scanner":
             mime="text/plain",
         )
         show_scan_save_status(scan, "QR", history_available)
+        if qr_submitted and BROWSER_HISTORY_ENABLED:
+            save_scan_in_browser(scan, "QR")
 
 elif page == "Compare URLs":
     section("Compare URLs", "Compare two web addresses without visiting either website.")
