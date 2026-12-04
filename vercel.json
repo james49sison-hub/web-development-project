@@ -1,0 +1,7 @@
+{
+  "functions": {
+    "asgi.py": {
+      "excludeFiles": "data/**"
+    }
+  }
+}
