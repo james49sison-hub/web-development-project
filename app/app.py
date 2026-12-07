@@ -36,7 +36,7 @@ REPORT_PATH = ROOT / "results" / "training_report.json"
 LOGO_PATH = Path(__file__).with_name("static") / "phishguard-logo.png"
 LOGO_URL = f"app/static/{LOGO_PATH.name}"
 BROWSER_HISTORY_ENABLED = os.environ.get("VERCEL") == "1"
-PAGES = ("Home", "URL scanner", "QR Code Scanner", "Compare URLs", "Saved scans", "Model evaluation", "Safety & help")
+PAGES = ("Home", "URL scanner", "QR Code Scanner", "Compare URLs", "Saved scans", "Safety & help")
 EXAMPLE_URL = "https://example.com/account"
 SCAN_EXAMPLES = {
     "Low-score baseline": "https://www.wikipedia.org/",
@@ -83,6 +83,116 @@ def load_bundle(path: str, stamp: int):
     if bundle["feature_version"] != FEATURE_VERSION or bundle["feature_names"] != FEATURE_NAMES:
         raise ValueError("Model and URL features are incompatible. Retrain the classifier.")
     return bundle
+
+
+def get_model_bundle() -> dict | None:
+    try:
+        return load_bundle(str(MODEL_PATH), MODEL_PATH.stat().st_mtime_ns)
+    except FileNotFoundError:
+        st.error("The trained model is missing. Run scripts/TRAIN_MODEL.bat or restore models/phishguard_model.joblib.")
+    except Exception as error:
+        st.error("Unable to load the trained model. Ensure the model and feature extractor match.")
+        st.caption(str(error))
+    return None
+
+
+def show_model_evaluation(bundle: dict) -> None:
+    st.header("Model evaluation")
+    st.write("Performance on held-out URLs from the PhiUSIIL dataset.")
+    model_name = bundle["model_name"]
+    audit = bundle.get("dataset_audit", {})
+    scores=bundle.get("evaluation",{})
+    st.markdown(f"**Scanner model** · {model_name}")
+    cols=st.columns(3)
+    cols[0].metric("Held-out accuracy", f"{scores.get('Accuracy',0):.2%}")
+    cols[1].metric("Macro F1",f"{scores.get('Macro F1',0):.2%}")
+    cols[2].metric("Test URLs",f"{audit.get('test_records',0):,}")
+    st.markdown('<div class="pg-section-title">Model comparison</div>',unsafe_allow_html=True)
+    if RESULTS_PATH.exists():
+        scores_df=pd.read_csv(RESULTS_PATH)
+        for column in scores_df.columns.drop("Model"):
+            scores_df[column] = scores_df[column].map("{:.2%}".format)
+        st.dataframe(scores_df, hide_index=True, use_container_width=True)
+        st.caption("Model selection uses macro F1 on the validation split. The table reports results on a separate test split with different hostname groups.")
+    else:
+        st.warning("Model comparison file missing. Run scripts/TRAIN_MODEL.bat to regenerate it.")
+    report = json.loads(REPORT_PATH.read_text(encoding="utf-8")) if REPORT_PATH.exists() else {}
+    matrices = {
+        name: result["confusion_matrix_labels_0_1"]
+        for name, result in report.get("evaluation", {}).items()
+        if result.get("confusion_matrix_labels_0_1")
+    }
+    if matrices:
+        st.subheader("Error rates by model")
+        error_rates = []
+        for name, ((caught, missed), (false_alarms, cleared)) in matrices.items():
+            error_rates.extend([
+                {"Model": name, "Error": "Phishing URLs missed", "Rate": test_rate(missed, caught + missed)},
+                {"Model": name, "Error": "Legitimate URLs flagged", "Rate": test_rate(false_alarms, false_alarms + cleared)},
+            ])
+        # Keep a shared percentage axis so the two rates can be compared directly.
+        chart = alt.Chart(pd.DataFrame(error_rates)).mark_bar().encode(
+            x=alt.X("Rate:Q", title="Share of actual class", axis=alt.Axis(format=".0%")),
+            y=alt.Y("Model:N", title=None, sort=list(reversed(matrices))),
+            color=alt.Color("Error:N", legend=None),
+            tooltip=["Model:N", alt.Tooltip("Rate:Q", format=".2%")],
+        ).properties(height=104).facet(
+            row=alt.Row("Error:N", title=None, sort=["Phishing URLs missed", "Legitimate URLs flagged"])
+        )
+        st.altair_chart(chart, use_container_width=True)
+        st.caption("Misses are measured across actual phishing URLs. False alarms are measured across actual legitimate URLs.")
+
+        st.subheader("Confusion matrix")
+        models = list(matrices)
+        inspected_model = st.selectbox(
+            "Model to inspect", models, index=models.index(model_name) if model_name in matrices else 0
+        )
+        (caught, missed), (false_alarms, cleared) = matrices[inspected_model]
+        phishing_total = caught + missed
+        legitimate_total = false_alarms + cleared
+        errors, flags = st.columns(2)
+        errors.metric("Phishing URLs missed", f"{missed:,} / {phishing_total:,}")
+        flags.metric("Legitimate URLs flagged", f"{false_alarms:,} / {legitimate_total:,}")
+        matrix_view = st.radio("Matrix display", ("Counts", "Percent of actual class"), horizontal=True)
+        if matrix_view == "Counts":
+            caught_cell, missed_cell, false_alarm_cell, cleared_cell = (
+                f"{count:,}" for count in (caught, missed, false_alarms, cleared)
+            )
+        else:
+            rates = (test_rate(caught, phishing_total), test_rate(missed, phishing_total),
+                     test_rate(false_alarms, legitimate_total), test_rate(cleared, legitimate_total))
+            caught_cell, missed_cell, false_alarm_cell, cleared_cell = (
+                f"{rate:.2%}" if rate is not None else "—" for rate in rates
+            )
+        st.markdown(
+            '<table class="pg-matrix"><thead><tr><th scope="col">Actual class</th>'
+            '<th scope="col">Predicted phishing</th><th scope="col">Predicted legitimate</th>'
+            '</tr></thead><tbody>'
+            f'<tr><th scope="row">Phishing</th><td>{caught_cell}</td>'
+            f'<td class="pg-error">{missed_cell}</td></tr>'
+            f'<tr><th scope="row">Legitimate</th><td class="pg-error">{false_alarm_cell}</td>'
+            f'<td>{cleared_cell}</td></tr></tbody></table>',
+            unsafe_allow_html=True,
+        )
+        account_results = report["evaluation"][inspected_model].get("legitimate_account_paths")
+        if account_results is not None:
+            if account_results["total"]:
+                st.caption(
+                    f"Legitimate account-style URLs flagged: {account_results['flagged']:,} "
+                    f"of {account_results['total']:,} in the test set."
+                )
+            else:
+                st.caption("The test set has no legitimate account-page paths, so it cannot measure false alarms on signed-in pages.")
+    else:
+        st.info("Run scripts/TRAIN_MODEL.bat to generate the confusion matrices.")
+    if bundle.get("feature_importance"):
+        st.subheader("Scanner model feature importance")
+        importance=pd.Series(bundle["feature_importance"]).sort_values(ascending=False).head(10)
+        st.bar_chart(importance)
+        st.caption("Importance is global; it does not explain an individual prediction and does not establish causality.")
+    with st.expander("Dataset audit and model methodology"):
+        st.json(audit)
+    st.markdown('<div class="pg-note"><b>Important limitation:</b> All 134,850 legitimate records in the uploaded dataset begin with <code>https://www.</code>. To reduce this shortcut, feature extraction ignores the leading <code>www.</code> in measurements only. The reported benchmark applies to this dataset. Performance on current websites has yet to be measured.</div>',unsafe_allow_html=True)
 
 
 def open_page(page: str) -> None:
@@ -319,7 +429,20 @@ if page == "Home":
             st.write(description)
             st.button(action, type="primary" if page_name == "URL scanner" else "secondary",
                       on_click=open_page, args=(page_name,))
-    st.caption("PhishGuard uses a model trained on URL patterns. A low score cannot verify a site’s safety.")
+    st.divider()
+    st.header("About PhishGuard")
+    st.write(
+        "PhishGuard is a machine-learning tool that helps you spot phishing links before you open them. "
+        "Paste a web address or upload a QR code to see where the link points, its estimated risk, and any warning signs the scanner found."
+    )
+    st.write(
+        "The basic scan analyzes the address without visiting the site. Optional webpage inspection also checks "
+        "the page’s HTML for signals such as password forms and reports redirects it observes. "
+        "Use the result as one clue when deciding whether to trust a link."
+    )
+    st.divider()
+    if bundle := get_model_bundle():
+        show_model_evaluation(bundle)
     st.stop()
 
 history_available = not BROWSER_HISTORY_ENABLED and local_saved_history_available()
@@ -374,17 +497,10 @@ if page == "Saved scans":
         st.error("The local history database could not be opened or updated.")
     st.stop()
 
-if not MODEL_PATH.exists():
-    st.error("The trained model is missing. Run scripts/TRAIN_MODEL.bat or restore models/phishguard_model.joblib.")
-    st.stop()
-try:
-    bundle = load_bundle(str(MODEL_PATH), MODEL_PATH.stat().st_mtime_ns)
-except Exception as error:
-    st.error("Unable to load the trained model. Ensure the model and feature extractor match.")
-    st.caption(str(error))
+bundle = get_model_bundle()
+if bundle is None:
     st.stop()
 model, model_name = bundle["model"], bundle["model_name"]
-audit = bundle.get("dataset_audit", {})
 
 if "latest_scan" not in st.session_state:
     st.session_state.latest_scan = None
@@ -684,101 +800,6 @@ elif page == "Compare URLs":
                 "URL signals": " · ".join(scan["observations"]) or "None identified",
             }
         st.table(pd.DataFrame(details))
-
-elif page == "Model evaluation":
-    section("Model evaluation", "Performance on held-out URLs from the PhiUSIIL dataset.")
-    scores=bundle.get("evaluation",{})
-    st.markdown(f"**Scanner model** · {model_name}")
-    cols=st.columns(3)
-    cols[0].metric("Held-out accuracy", f"{scores.get('Accuracy',0):.2%}")
-    cols[1].metric("Macro F1",f"{scores.get('Macro F1',0):.2%}")
-    cols[2].metric("Test URLs",f"{audit.get('test_records',0):,}")
-    st.markdown('<div class="pg-section-title">Model comparison</div>',unsafe_allow_html=True)
-    if RESULTS_PATH.exists():
-        scores_df=pd.read_csv(RESULTS_PATH)
-        for column in scores_df.columns.drop("Model"):
-            scores_df[column] = scores_df[column].map("{:.2%}".format)
-        st.dataframe(scores_df, hide_index=True, use_container_width=True)
-        st.caption("Model selection uses macro F1 on the validation split. The table reports results on a separate test split with different hostname groups.")
-    else:
-        st.warning("Model comparison file missing. Run scripts/TRAIN_MODEL.bat to regenerate it.")
-    report = json.loads(REPORT_PATH.read_text(encoding="utf-8")) if REPORT_PATH.exists() else {}
-    matrices = {
-        name: result["confusion_matrix_labels_0_1"]
-        for name, result in report.get("evaluation", {}).items()
-        if result.get("confusion_matrix_labels_0_1")
-    }
-    if matrices:
-        st.subheader("Error rates by model")
-        error_rates = []
-        for name, ((caught, missed), (false_alarms, cleared)) in matrices.items():
-            error_rates.extend([
-                {"Model": name, "Error": "Phishing URLs missed", "Rate": test_rate(missed, caught + missed)},
-                {"Model": name, "Error": "Legitimate URLs flagged", "Rate": test_rate(false_alarms, false_alarms + cleared)},
-            ])
-        # Keep a shared percentage axis so the two rates can be compared directly.
-        chart = alt.Chart(pd.DataFrame(error_rates)).mark_bar().encode(
-            x=alt.X("Rate:Q", title="Share of actual class", axis=alt.Axis(format=".0%")),
-            y=alt.Y("Model:N", title=None, sort=list(reversed(matrices))),
-            color=alt.Color("Error:N", legend=None),
-            tooltip=["Model:N", alt.Tooltip("Rate:Q", format=".2%")],
-        ).properties(height=104).facet(
-            row=alt.Row("Error:N", title=None, sort=["Phishing URLs missed", "Legitimate URLs flagged"])
-        )
-        st.altair_chart(chart, use_container_width=True)
-        st.caption("Misses are measured across actual phishing URLs. False alarms are measured across actual legitimate URLs.")
-
-        st.subheader("Confusion matrix")
-        models = list(matrices)
-        inspected_model = st.selectbox(
-            "Model to inspect", models, index=models.index(model_name) if model_name in matrices else 0
-        )
-        (caught, missed), (false_alarms, cleared) = matrices[inspected_model]
-        phishing_total = caught + missed
-        legitimate_total = false_alarms + cleared
-        errors, flags = st.columns(2)
-        errors.metric("Phishing URLs missed", f"{missed:,} / {phishing_total:,}")
-        flags.metric("Legitimate URLs flagged", f"{false_alarms:,} / {legitimate_total:,}")
-        matrix_view = st.radio("Matrix display", ("Counts", "Percent of actual class"), horizontal=True)
-        if matrix_view == "Counts":
-            caught_cell, missed_cell, false_alarm_cell, cleared_cell = (
-                f"{count:,}" for count in (caught, missed, false_alarms, cleared)
-            )
-        else:
-            rates = (test_rate(caught, phishing_total), test_rate(missed, phishing_total),
-                     test_rate(false_alarms, legitimate_total), test_rate(cleared, legitimate_total))
-            caught_cell, missed_cell, false_alarm_cell, cleared_cell = (
-                f"{rate:.2%}" if rate is not None else "—" for rate in rates
-            )
-        st.markdown(
-            '<table class="pg-matrix"><thead><tr><th scope="col">Actual class</th>'
-            '<th scope="col">Predicted phishing</th><th scope="col">Predicted legitimate</th>'
-            '</tr></thead><tbody>'
-            f'<tr><th scope="row">Phishing</th><td>{caught_cell}</td>'
-            f'<td class="pg-error">{missed_cell}</td></tr>'
-            f'<tr><th scope="row">Legitimate</th><td class="pg-error">{false_alarm_cell}</td>'
-            f'<td>{cleared_cell}</td></tr></tbody></table>',
-            unsafe_allow_html=True,
-        )
-        account_results = report["evaluation"][inspected_model].get("legitimate_account_paths")
-        if account_results is not None:
-            if account_results["total"]:
-                st.caption(
-                    f"Legitimate account-style URLs flagged: {account_results['flagged']:,} "
-                    f"of {account_results['total']:,} in the test set."
-                )
-            else:
-                st.caption("The test set has no legitimate account-page paths, so it cannot measure false alarms on signed-in pages.")
-    else:
-        st.info("Run scripts/TRAIN_MODEL.bat to generate the confusion matrices.")
-    if bundle.get("feature_importance"):
-        st.subheader("Scanner model feature importance")
-        importance=pd.Series(bundle["feature_importance"]).sort_values(ascending=False).head(10)
-        st.bar_chart(importance)
-        st.caption("Importance is global; it does not explain an individual prediction and does not establish causality.")
-    with st.expander("Dataset audit and model methodology"):
-        st.json(audit)
-    st.markdown('<div class="pg-note"><b>Important limitation:</b> All 134,850 legitimate records in the uploaded dataset begin with <code>https://www.</code>. To reduce this shortcut, feature extraction ignores the leading <code>www.</code> in measurements only. The reported benchmark applies to this dataset. Performance on current websites has yet to be measured.</div>',unsafe_allow_html=True)
 
 else:
     section("Safety & help", "How to interpret a scan and verify a link before you use it.")
