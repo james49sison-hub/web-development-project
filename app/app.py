@@ -438,7 +438,7 @@ if page == "URL scanner":
         if assessment.inspection_warning:
             description = "Review the warning in Webpage inspection."
         elif assessment.inspection_status == "Incomplete":
-            description = None
+            description = "The URL was scored. Open Webpage inspection to see what could not be checked."
         elif recognized_route:
             description = "The HTTPS hostname and route match a known Google page. Only open links you trust."
         elif assessment.safety_label == "Unsafe":
@@ -447,9 +447,6 @@ if page == "URL scanner":
             description = "Review the score explanation and verify the destination."
         else:
             description = "No phishing warning was found in the checks performed. Only open links you trust."
-        description_html = (
-            f'<p class="pg-result-desc">{assessment.verdict}. {description}</p>' if description else ""
-        )
         if assessment.score is None:
             score_label = "URL-only risk score"
             score_display = f'<div class="pg-score-number">{raw_html(format_model_score(url_only_risk_score(scan)))}</div>'
@@ -467,7 +464,7 @@ if page == "URL scanner":
             f'<div class="pg-report-host">{raw_html(scan["hostname"])}</div>'
             f'<div class="pg-verdict">{assessment.safety_label}</div>'
             f'<p class="pg-result-desc"><strong>Safety level:</strong> {assessment.safety_level}</p>'
-            f'{description_html}</div>'
+            f'<p class="pg-result-desc">{assessment.verdict}. {description}</p></div>'
             f'<div class="pg-report-score"><div class="pg-score-label">{score_label}</div>'
             f'{score_display}</div></div>'
             '<dl class="pg-coverage" aria-label="Scan coverage">'
