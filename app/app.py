@@ -33,6 +33,8 @@ from src.url_features import FEATURE_NAMES, FEATURE_VERSION
 MODEL_PATH = ROOT / "models" / "phishguard_model.joblib"
 RESULTS_PATH = ROOT / "results" / "model_comparison.csv"
 REPORT_PATH = ROOT / "results" / "training_report.json"
+LOGO_PATH = Path(__file__).with_name("static") / "phishguard-logo.png"
+LOGO_URL = f"app/static/{LOGO_PATH.name}"
 BROWSER_HISTORY_ENABLED = os.environ.get("VERCEL") == "1"
 PAGES = ("Home", "URL scanner", "QR Code Scanner", "Compare URLs", "Saved scans", "Model evaluation", "Safety & help")
 EXAMPLE_URL = "https://example.com/account"
@@ -48,7 +50,7 @@ SCAN_EXAMPLES = {
 
 st.set_page_config(
     page_title="PhishGuard | Link and QR scanner",
-    page_icon="🛡️",
+    page_icon=LOGO_PATH,
     layout="wide",
 )
 
@@ -257,8 +259,8 @@ if not st.session_state.get("welcome_seen", False):
     intro, preview = st.columns([1.08, 1], gap="large")
     with intro:
         st.markdown(
-            '''<section class="pg-intro" aria-labelledby="phishguard-welcome">
-                <div class="pg-intro-emblem" aria-hidden="true"><span>PG</span></div>
+            f'''<section class="pg-intro" aria-labelledby="phishguard-welcome">
+                <img class="pg-intro-emblem" src="{LOGO_URL}" alt="">
                 <h1 id="phishguard-welcome">PhishGuard</h1>
                 <h2>Check before you open.</h2>
                 <p>Scan a link or QR code for phishing signals and see which hostname the address points to.</p>
@@ -285,8 +287,10 @@ if not st.session_state.get("welcome_seen", False):
     st.stop()
 
 
-st.markdown('<div class="pg-logo"><span class="pg-mark" aria-hidden="true">PG</span>PhishGuard</div>',
-            unsafe_allow_html=True)
+st.markdown(
+    f'<div class="pg-logo"><img class="pg-mark" src="{LOGO_URL}" alt="">PhishGuard</div>',
+    unsafe_allow_html=True,
+)
 page = st.radio("Navigation", PAGES, horizontal=True, label_visibility="collapsed", key="current_page")
 
 if page == "Home":

@@ -4,6 +4,7 @@ developmentMode = false
 [server]
 headless = false
 maxUploadSize = 50
+enableStaticServing = true
 
 [theme]
 base = "light"
