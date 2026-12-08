@@ -190,6 +190,8 @@
 .pg-comparison th:first-child { width: 25%; }
 .pg-comparison tbody th { color: var(--muted); }
 .pg-comparison td { white-space: pre-line; }
+.pg-comparison .pg-host-prefix { color: var(--muted); }
+.pg-comparison .pg-domain-highlight { background: #e2ecf8; border-radius: .2em; color: var(--ink); font-weight: 750; }
 @media (max-width: 720px) {
   [data-testid="stMainBlockContainer"]:has(.pg-intro) { padding-top: 4rem; }
   .pg-intro-preview { margin-top: 1rem; }

@@ -879,7 +879,7 @@ elif page == "Compare URLs":
             embedded_hosts = "\n".join(
                 f"{link['parameter']} → {link['hostname']}" for link in scan["embedded_links"]
             )
-            details[label] = {
+            fields = {
                 "Safety result": assessment.safety_label,
                 "Classification": assessment.verdict,
                 "URL-only phishing risk score": assessment.displayed_score,
@@ -894,10 +894,23 @@ elif page == "Compare URLs":
                 "Hosts in embedded links": embedded_hosts or "None found",
                 "Submitted URL": scan["input_url"],
             }
+            details[label] = {field: raw_html(value) for field, value in fields.items()}
+            if website_domain:
+                hostname_labels = scan["hostname"].split(".")
+                domain_start = -(website_domain.count(".") + 1)
+                host_domain = ".".join(hostname_labels[domain_start:])
+                subdomain = ".".join(hostname_labels[:domain_start])
+                prefix_html = f'<span class="pg-host-prefix">{raw_html(subdomain)}.</span>' if subdomain else ""
+                details[label]["Hostname"] = (
+                    f'{prefix_html}<strong class="pg-domain-highlight">{raw_html(host_domain)}</strong>'
+                )
+                details[label]["Belongs to (website domain)"] = (
+                    f'<strong class="pg-domain-highlight">{raw_html(website_domain)}</strong>'
+                )
         rows = "".join(
             f'<tr><th scope="row">{raw_html(field)}</th>'
-            f'<td>{raw_html(details["First URL"][field])}</td>'
-            f'<td>{raw_html(details["Second URL"][field])}</td></tr>'
+            f'<td>{details["First URL"][field]}</td>'
+            f'<td>{details["Second URL"][field]}</td></tr>'
             for field in details["First URL"]
         )
         st.markdown(
