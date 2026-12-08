@@ -78,12 +78,10 @@
   25% { opacity: 1; }
   to { opacity: 0; transform: translateX(500%); }
 }
-.st-key-current_page [role="radiogroup"] {
-  flex-wrap: wrap; gap: .35rem; padding: .35rem 0 .75rem;
-  border-bottom: 1px solid var(--rule);
-}
+[data-testid="stSidebar"] { background: var(--paper); border-right: 1px solid var(--rule); }
+.st-key-current_page [role="radiogroup"] { gap: .35rem; }
 .st-key-current_page [role="radiogroup"] label {
-  min-height: 2.4rem; margin: 0; padding: .38rem .65rem;
+  width: 100%; min-height: 2.75rem; margin: 0; padding: .5rem .75rem;
   border: 1px solid transparent; border-radius: 8px; cursor: pointer;
 }
 .st-key-current_page [role="radiogroup"] label > div:first-child {
