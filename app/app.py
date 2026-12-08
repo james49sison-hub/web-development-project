@@ -31,6 +31,7 @@ from src.local_scan_history import clear_history, delete_scan, list_scans, save_
 from src.page_scan import inspection_limit_notice, scan_page
 from src.scan_input import analyze_scan_address
 from src.url_features import FEATURE_NAMES, FEATURE_VERSION
+from src.website_profiles import SERVICE_PROFILES, WEBSITE_PROFILES
 
 MODEL_PATH = ROOT / "models" / "phishguard_model.joblib"
 RESULTS_PATH = ROOT / "results" / "model_comparison.csv"
@@ -843,6 +844,8 @@ elif page == "Compare URLs":
             st.info("Both URLs use the same hostname.")
         elif first_domain and first_domain == second_domain:
             st.info("The hostnames differ and belong to the same website domain.")
+        elif first_domain and second_domain:
+            st.info("The hostnames belong to different website domains.")
         else:
             st.info("The two URLs specify different hostnames.")
 
@@ -903,6 +906,22 @@ elif page == "Compare URLs":
             f'<th scope="col">Second URL</th></tr></thead><tbody>{rows}</tbody></table>',
             unsafe_allow_html=True,
         )
+        if (first_domain or first_scan["hostname"]) != (second_domain or second_scan["hostname"]):
+            st.subheader("Website details")
+            for column, (label, scan) in zip(st.columns(2), comparison.items()):
+                website_domain = domains[label].top_domain_under_public_suffix
+                profile = SERVICE_PROFILES.get(scan["hostname"]) or WEBSITE_PROFILES.get(website_domain)
+                with column.container(border=True):
+                    st.caption(label)
+                    if profile:
+                        name, description, source = profile
+                        st.markdown(f"**{name}**")
+                        st.text(website_domain or scan["hostname"])
+                        st.write(description)
+                        st.markdown(f"[Official information]({source})")
+                    else:
+                        st.text(website_domain or scan["hostname"])
+                        st.write("Organization information is unavailable for this address.")
         with st.expander("Why each link got its result"):
             for column, (label, scan) in zip(st.columns(2), comparison.items()):
                 column.markdown(f"**{label}**")
