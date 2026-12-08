@@ -240,6 +240,14 @@ def open_page(page: str) -> None:
     st.session_state.current_page = page
 
 
+def enter_phishguard(page: str) -> None:
+    st.session_state.welcome_seen = True
+    open_page(page)
+    # Treat the QR link as an entry action and use Home on the next reload.
+    if st.query_params.get("page") != "home":
+        st.query_params["page"] = "home"
+
+
 @st.cache_resource
 def sidebar_navigation_component():
     script = Path(__file__).with_name("sidebar_navigation.js").read_text(encoding="utf-8")
@@ -415,9 +423,10 @@ def show_technical_details(scan: dict) -> None:
     st.dataframe(pd.DataFrame([scan["features"]]).T.rename(columns={0: "Value"}))
 
 
-if not st.session_state.get("welcome_seen", False) and st.query_params.get("page") == "qr":
-    st.session_state.welcome_seen = True
-    open_page("QR Code Scanner")
+if not st.session_state.get("welcome_seen", False):
+    entry_page = st.query_params.get("page")
+    if entry_page in ("home", "qr"):
+        enter_phishguard("QR Code Scanner" if entry_page == "qr" else "Home")
 
 if not st.session_state.get("welcome_seen", False):
     intro, preview = st.columns([1, 1.12], gap="large", vertical_alignment="center")
@@ -431,10 +440,8 @@ if not st.session_state.get("welcome_seen", False):
             </section>''',
             unsafe_allow_html=True,
         )
-        if st.button("Enter PhishGuard", type="primary", key="enter_phishguard"):
-            st.session_state.welcome_seen = True
-            open_page("Home")
-            st.rerun()
+        st.button("Enter PhishGuard", type="primary", key="enter_phishguard",
+                  on_click=enter_phishguard, args=("Home",))
     with preview:
         st.markdown(
             f'''<figure class="pg-hero-media pg-intro-media">
