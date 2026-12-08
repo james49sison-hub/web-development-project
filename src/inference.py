@@ -20,7 +20,12 @@ GOOGLE_SERVICE_HOSTS = {
 }
 BOOKING_SERVICE_HOSTS = frozenset({"booking.com", "www.booking.com"})
 MSN_SERVICE_HOSTS = frozenset({"msn.com", "www.msn.com"})
-SERVICE_REDIRECT_HOSTS = {"Booking.com": BOOKING_SERVICE_HOSTS, "MSN": MSN_SERVICE_HOSTS}
+CHATGPT_SERVICE_HOSTS = frozenset({"chatgpt.com"})
+SERVICE_REDIRECT_HOSTS = {
+    "Booking.com": BOOKING_SERVICE_HOSTS,
+    "MSN": MSN_SERVICE_HOSTS,
+    "ChatGPT": CHATGPT_SERVICE_HOSTS,
+}
 KNOWN_ROUTE_MAX_RISK = 0.05
 INSPECTION_WARNING_MIN_RISK = 0.90
 SAFE_SCORE_MAX = 0.05
@@ -128,12 +133,19 @@ def assess_site_indicators(scan: dict) -> list[SiteIndicator]:
 
 
 def recognized_service_identity(parts: SplitResult) -> tuple[str | None, str | None]:
-    """Recognize exact provider hosts and a narrow set of public navigation routes."""
+    """Recognize exact provider hosts and a narrow set of navigation routes."""
     if (parts.scheme != "https" or parts.username is not None or parts.password is not None
             or parts.port not in (None, 443)):
         return None, None
     host = parts.hostname or ""
     path = parts.path or "/"
+    if host in CHATGPT_SERVICE_HOSTS:
+        conversation = (
+            not parts.query and not parts.fragment
+            and re.fullmatch(r"/c/[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}", path)
+        )
+        return "ChatGPT", "Recognized ChatGPT conversation link" if conversation else None
+
     if host in MSN_SERVICE_HOSTS:
         pairs = parse_qsl(parts.query, keep_blank_values=True)
         params = dict(pairs)
