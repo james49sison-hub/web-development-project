@@ -39,6 +39,7 @@ REPORT_PATH = ROOT / "results" / "training_report.json"
 LOGO_PATH = Path(__file__).with_name("static") / "phishguard-logo.png"
 LOGO_URL = f"app/static/{LOGO_PATH.name}"
 BROWSER_HISTORY_ENABLED = os.environ.get("VERCEL") == "1"
+PUBLIC_QR_SCANNER_URL = "https://web-development-project-bay.vercel.app/?page=qr"
 WEBSITE_DOMAIN_EXTRACTOR = TLDExtract(suffix_list_urls=(), cache_dir=None, include_psl_private_domains=True)
 PAGES = ("Home", "URL scanner", "QR Code Scanner", "Compare URLs", "Saved scans", "Safety & help")
 EXAMPLE_URL = "https://example.com/account"
@@ -406,6 +407,10 @@ def show_technical_details(scan: dict) -> None:
     st.dataframe(pd.DataFrame([scan["features"]]).T.rename(columns={0: "Value"}))
 
 
+if not st.session_state.get("welcome_seen", False) and st.query_params.get("page") == "qr":
+    st.session_state.welcome_seen = True
+    open_page("QR Code Scanner")
+
 if not st.session_state.get("welcome_seen", False):
     intro, preview = st.columns([1.08, 1], gap="large")
     with intro:
@@ -695,24 +700,16 @@ if page == "URL scanner":
 elif page == "QR Code Scanner":
     section("QR Code Scanner", "Identify what a QR code contains and check web links with optional webpage inspection.")
     with st.expander("Open PhishGuard on your phone", expanded=True):
-        st.write("Connect your phone to the same Wi-Fi, then scan this code with your phone’s camera.")
+        st.write("Scan this code with your phone’s camera to open the online QR scanner over mobile data or Wi-Fi.")
         try:
-            from src.qr_scan import local_app_url, make_link_qr
+            from src.qr_scan import make_link_qr
 
-            app_address = st.text_input(
-                "App address",
-                value=local_app_url(st.get_option("server.port"), st.get_option("server.baseUrlPath") or ""),
-                placeholder="http://192.168.1.10:8501/",
-                help="If the code doesn’t open PhishGuard, use the Network URL shown in the terminal.",
-            ).strip()
-            if app_address:
-                st.image(make_link_qr(app_address), caption="Scan to open PhishGuard", width=240)
-            else:
-                st.info("Enter the Network URL shown in the terminal to generate the code.")
+            st.image(make_link_qr(PUBLIC_QR_SCANNER_URL), width=240)
         except ImportError:
             st.error("QR scanning dependencies are missing. Run START_PHISHGUARD.bat to install them.")
         except ValueError as error:
             st.warning(str(error))
+        st.link_button("Open online QR scanner", PUBLIC_QR_SCANNER_URL)
 
     with st.form("qr_scan"):
         qr_image = st.file_uploader("Upload a PNG or JPEG image (up to 50 MB)", type=["png", "jpg", "jpeg"])

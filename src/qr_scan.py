@@ -1,8 +1,6 @@
 """Generate and inspect QR codes without opening their contents."""
 from io import BytesIO
-from ipaddress import IPv4Address
 import re
-import socket
 
 import cv2
 import numpy as np
@@ -23,17 +21,6 @@ QR_CONTENT_TYPES = (
     (("begin:vevent", "begin:vcalendar"), "Calendar event"),
     (("upi:", "bitcoin:", "ethereum:"), "Payment or wallet link"),
 )
-
-
-def local_app_url(port: int, base_path: str = "") -> str:
-    try:
-        addresses = socket.gethostbyname_ex(socket.gethostname())[2]
-    except OSError:
-        return ""
-    for address in map(IPv4Address, addresses):
-        if address.is_private and not (address.is_loopback or address.is_link_local or address.is_unspecified):
-            return f"http://{address}:{port}/{base_path.strip('/')}"
-    return ""
 
 
 def make_link_qr(url: str) -> bytes:

@@ -38,12 +38,11 @@ identifies the content type. For HTTP or HTTPS links, it also shows the
 hostname, URL signals, and phishing score without opening the link.
 Enable Check webpage content before scanning a QR code to inspect the decoded
 website. The result includes Webpage inspection and Technical details tabs.
-To open PhishGuard on a phone connected to the same Wi-Fi, scan the ready-made
-code under Open PhishGuard on your phone. Use the terminal's Network URL if
-you need to change the address shown above the code.
+Scan the ready-made code under Open PhishGuard on your phone to open the online
+QR scanner. The public link works over mobile data or Wi-Fi.
 
 On this computer, open PhishGuard through localhost. URL and QR scan summaries
 save automatically and are available in Saved scans without a password.
 Use Delete one scan to remove an individual URL or QR entry.
 The SQLite database is stored in the current Windows user's LocalAppData.
-Sessions using the Wi-Fi link have their own temporary results.
+The online scanner saves scan summaries in the browser used on that device.
