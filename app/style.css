@@ -10,6 +10,7 @@
   --mint: #6cf0ce;
   --mint-wash: #dff7ef;
   --table-heading: #e4f0f4;
+  --headline-size: clamp(2.45rem, 4.55vw, 4.4rem);
   --mono: "IBM Plex Mono", Consolas, monospace;
 }
 [data-testid="stAppViewContainer"] {
@@ -27,12 +28,12 @@
 [data-testid="stMain"] [data-testid="stCaptionContainer"] p { color: var(--muted); }
 
 .pg-logo {
-  color: var(--ink); font-size: clamp(1.85rem, 2.5vw, 2.1rem); letter-spacing: -.035em; font-weight: 750;
+  color: var(--ink); font-size: var(--headline-size); line-height: 1.06; letter-spacing: -.045em; font-weight: 750;
   display: flex; align-items: center; gap: .8rem;
 }
 .pg-mark {
-  display: block; flex: none; width: 3.5rem; height: 3.5rem; object-fit: contain;
-  padding: .22rem; border: 1px solid #bce9dd; border-radius: .7rem; background: var(--mint-wash);
+  display: block; flex: none; width: max(4.25rem, 1.4em); aspect-ratio: 1; object-fit: contain;
+  padding: .3rem; border: 1px solid #bce9dd; border-radius: .9rem; background: var(--mint-wash);
 }
 .stApp:has(.pg-intro) [data-testid="stHeader"] { background: transparent; color: #d1e2f1; }
 .stApp:has(.pg-intro) [data-testid="stAppDeployButton"] { display: none; }
@@ -91,7 +92,7 @@
   animation: pg-enter 440ms ease-out both;
 }
 [data-testid="stMain"] .pg-hero h1 {
-  color: #fff; padding: 0; max-width: 13ch; font-size: clamp(2.45rem, 4.55vw, 4.4rem); line-height: 1.06;
+  color: #fff; padding: 0; max-width: 13ch; font-size: var(--headline-size); line-height: 1.06;
 }
 .pg-hero-accent { color: var(--mint); white-space: nowrap; }
 .pg-hero p { max-width: 36ch; margin: 1rem 0 0; color: #d1e2ed; line-height: 1.6; }
