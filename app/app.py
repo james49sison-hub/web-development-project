@@ -8,6 +8,7 @@ import os
 import re
 import sqlite3
 import sys
+from urllib.parse import parse_qsl, urlsplit
 from uuid import uuid4
 
 import altair as alt
@@ -828,27 +829,72 @@ elif page == "Compare URLs":
         st.session_state.url_comparison = comparison if len(comparison) == 2 else None
 
     if comparison := st.session_state.get("url_comparison"):
-        first_host = comparison["First URL"]["hostname"]
-        second_host = comparison["Second URL"]["hostname"]
-        if first_host == second_host:
-            st.info("Both URLs specify the same hostname. Check the rest of each address for differences.")
+        first_scan, second_scan = comparison.values()
+        if first_scan["normalized_url"] == second_scan["normalized_url"]:
+            st.info("Both inputs give the scanner the same address.")
+        elif first_scan["hostname"] == second_scan["hostname"]:
+            st.info("Both URLs use the same hostname.")
         else:
             st.info("The two URLs specify different hostnames.")
 
+        parsed = {label: urlsplit(scan["normalized_url"]) for label, scan in comparison.items()}
+        first_parts, second_parts = parsed.values()
+        differences = [
+            label for label, first, second in (
+                ("protocol", first_parts.scheme, second_parts.scheme),
+                ("port", first_parts.port, second_parts.port),
+                ("path", first_scan["path"], second_scan["path"]),
+                ("query string", first_parts.query, second_parts.query),
+                ("fragment", first_parts.fragment, second_parts.fragment),
+            ) if first != second
+        ]
+        if differences:
+            st.caption(f"The addresses differ in {', '.join(differences)}.")
+
         details = {}
+        assessments = {}
         for label, scan in comparison.items():
             assessment = assess_risk(scan)
+            assessments[label] = assessment
+            parts = parsed[label]
             protocol = scan["scheme"] + (" (assumed)" if scan["protocol_assumed"] else "")
+            if parts.port is not None:
+                protocol += f" on port {parts.port}"
+            query_pairs = parse_qsl(parts.query, keep_blank_values=True)
+            query_names = ", ".join(dict.fromkeys(key or "Unnamed" for key, _ in query_pairs))
+            embedded_hosts = "\n".join(
+                f"{link['parameter']} → {link['hostname']}" for link in scan["embedded_links"]
+            )
             details[label] = {
-                "Submitted URL": scan["input_url"],
+                "Safety result": assessment.safety_label,
+                "Classification": assessment.verdict,
+                "URL-only phishing risk score": assessment.displayed_score,
+                "URL signals": "\n".join(scan["observations"]) or "None identified",
                 "Hostname": scan["hostname"],
                 "Protocol": protocol,
                 "Path": scan["path"],
-                "Classification": assessment.verdict,
-                "Phishing risk score": assessment.displayed_score,
-                "URL signals": " · ".join(scan["observations"]) or "None identified",
+                "URL length": f"{len(scan['normalized_url']):,} characters",
+                "Query parameters": f"{len(query_pairs)} ({query_names})" if query_pairs else "None",
+                "Hosts in embedded links": embedded_hosts or "None found",
+                "Submitted URL": scan["input_url"],
             }
-        st.table(pd.DataFrame(details))
+        rows = "".join(
+            f'<tr><th scope="row">{raw_html(field)}</th>'
+            f'<td>{raw_html(details["First URL"][field])}</td>'
+            f'<td>{raw_html(details["Second URL"][field])}</td></tr>'
+            for field in details["First URL"]
+        )
+        st.markdown(
+            '<table class="pg-comparison" aria-label="URL comparison"><thead>'
+            '<tr><th scope="col">Detail</th><th scope="col">First URL</th>'
+            f'<th scope="col">Second URL</th></tr></thead><tbody>{rows}</tbody></table>',
+            unsafe_allow_html=True,
+        )
+        with st.expander("Why each link got its result"):
+            for column, (label, scan) in zip(st.columns(2), comparison.items()):
+                column.markdown(f"**{label}**")
+                for explanation in explain_risk_score(scan, assessments[label]):
+                    column.write(explanation)
 
 else:
     section("Safety & help", "How to interpret a scan and verify a link before you use it.")
