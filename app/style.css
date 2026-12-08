@@ -27,11 +27,11 @@
 [data-testid="stMain"] [data-testid="stCaptionContainer"] p { color: var(--muted); }
 
 .pg-logo {
-  color: var(--ink); font-size: 1.39rem; letter-spacing: -.035em; font-weight: 750;
-  display: flex; align-items: center; gap: .65rem;
+  color: var(--ink); font-size: clamp(1.5rem, 2vw, 1.65rem); letter-spacing: -.035em; font-weight: 750;
+  display: flex; align-items: center; gap: .7rem;
 }
 .pg-mark {
-  display: block; flex: none; width: 2.4rem; height: 2.4rem; object-fit: contain;
+  display: block; flex: none; width: 2.8rem; height: 2.8rem; object-fit: contain;
   padding: .22rem; border: 1px solid #bce9dd; border-radius: .7rem; background: var(--mint-wash);
 }
 .stApp:has(.pg-intro) [data-testid="stHeader"] { background: transparent; color: #d1e2f1; }
@@ -45,12 +45,12 @@
 [data-testid="stMainBlockContainer"]:has(.pg-intro) { padding-top: clamp(5rem, 12vh, 8rem); }
 .pg-intro { animation: pg-enter 440ms ease-out both; }
 .pg-intro-emblem {
-  display: block; width: 5rem; height: 5rem; object-fit: contain;
+  display: block; width: 5.55rem; height: 5.55rem; object-fit: contain;
   animation: pg-enter 480ms ease-out 100ms both;
 }
 [data-testid="stMain"] .pg-intro h1 {
   color: #fff; padding: 0; margin: 1.7rem 0 .65rem;
-  font-size: clamp(3rem, 7vw, 5.85rem);
+  font-size: clamp(3.3rem, 7.6vw, 6.3rem);
 }
 [data-testid="stMain"] .pg-intro h2 { color: var(--mint); font-size: clamp(1.2rem, 3vw, 1.85rem); padding: 0; }
 .pg-intro p { max-width: 35ch; margin: .9rem 0 .1rem; color: #d1e2f1; font-size: 1.06rem; line-height: 1.7; }
