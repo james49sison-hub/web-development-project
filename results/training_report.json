@@ -68,67 +68,97 @@
     },
     "legitimate_url_supplement": {
       "csv_filename": "LEGITIMATE_URLS.csv",
-      "source": "HTTPS URLs from same-host public sitemaps. Synthetic query variants of the same URLs are tracked separately.",
+      "source": "HTTPS URLs from public sitemaps and verified navigation examples. Synthetic query variants are tracked separately.",
       "records_by_split_and_source": {
         "train": {
+          "synthetic_home_query": 4000,
           "sitemap": 2805,
-          "synthetic_query": 2805
+          "synthetic_query": 2805,
+          "synthetic_alias_query": 250,
+          "public_navigation": 75
         },
         "validation": {
           "sitemap": 1167,
-          "synthetic_query": 1167
+          "synthetic_query": 1167,
+          "synthetic_home_query": 650,
+          "synthetic_alias_query": 24,
+          "public_navigation": 23
         },
         "test": {
           "sitemap": 734,
-          "synthetic_query": 734
+          "synthetic_query": 734,
+          "synthetic_home_query": 650,
+          "synthetic_alias_query": 32,
+          "public_navigation": 8
         }
       },
-      "long_url_cutoff": 100
+      "long_url_cutoff": 100,
+      "navigation_csv_filename": "LEGITIMATE_QUERY_URLS.csv"
     },
     "split_method": "GroupShuffleSplit by hostname with leading www removed; separate validation and test",
-    "train_records": 156733,
-    "validation_records": 39625,
-    "validation_unique_hosts": 35059,
-    "test_records": 48416,
-    "train_unique_hosts": 140226,
-    "test_unique_hosts": 43822,
-    "training_timestamp_utc": "2026-12-08T09:28:56.039922+00:00",
-    "best_model": "Gradient Boosting (long-URL weighted)",
-    "best_model_macro_f1": 0.9676556837553457,
-    "model_selection_criterion": "Highest validation macro F1 before evaluating the separate test set among models that reduced false flags in the available long-URL cohorts and kept phishing recall within one percentage point of the original-data baseline",
+    "train_records": 161058,
+    "validation_records": 40322,
+    "validation_unique_hosts": 35062,
+    "test_records": 49106,
+    "train_unique_hosts": 140233,
+    "test_unique_hosts": 43825,
+    "training_timestamp_utc": "2026-12-08T09:55:38.093764+00:00",
+    "best_model": "Gradient Boosting (higher phishing recall)",
+    "best_model_macro_f1": 0.9718404898753519,
+    "model_selection_criterion": "Highest validation macro F1 before evaluating the separate test set among models that reduced long-URL false flags and kept overall and long-URL phishing recall within one percentage point of the reference on validation",
     "validation_macro_f1": {
-      "Logistic Regression (original features)": 0.9433977141478768,
-      "Random Forest (original features)": 0.9715982886381895,
-      "Gradient Boosting (expanded features)": 0.9791074034542449,
-      "Gradient Boosting (regularized)": 0.97811568578923,
-      "Gradient Boosting (hostname features)": 0.8126393262358175,
-      "Gradient Boosting (account-weighted)": 0.9776403830534331,
-      "Gradient Boosting (PhiUSIIL only)": 0.9238695065170514,
-      "Gradient Boosting (long-URL weighted)": 0.9792447982050018
+      "Logistic Regression (original features)": 0.9413011669106068,
+      "Random Forest (original features)": 0.9715448688002649,
+      "Gradient Boosting (expanded features)": 0.979516471973156,
+      "Gradient Boosting (regularized)": 0.9787160098026693,
+      "Gradient Boosting (hostname features)": 0.8030777659663113,
+      "Gradient Boosting (account-weighted)": 0.978068626514945,
+      "Gradient Boosting (PhiUSIIL only)": 0.9075216444701459,
+      "Gradient Boosting (long-URL weighted)": 0.9795458763671755,
+      "Gradient Boosting (balanced navigation)": 0.9800687075302275,
+      "Gradient Boosting (higher phishing recall)": 0.9801710766170251,
+      "Gradient Boosting (higher navigation weight)": 0.9801427218373404,
+      "Previously deployed model": 0.9647070494329792
     },
     "validation_phishing_recall": {
-      "Logistic Regression (original features)": 0.9034221994360421,
+      "Logistic Regression (original features)": 0.8969495001281723,
       "Random Forest (original features)": 0.9536657267367342,
-      "Gradient Boosting (expanded features)": 0.9693027428864394,
-      "Gradient Boosting (regularized)": 0.9699436042040502,
-      "Gradient Boosting (hostname features)": 0.6401563701614971,
+      "Gradient Boosting (expanded features)": 0.968982312227634,
+      "Gradient Boosting (regularized)": 0.9694309151499616,
+      "Gradient Boosting (hostname features)": 0.6180466547039221,
       "Gradient Boosting (account-weighted)": 0.9694950012817226,
       "Gradient Boosting (PhiUSIIL only)": 0.9705203793899,
-      "Gradient Boosting (long-URL weighted)": 0.9701358625993335
+      "Gradient Boosting (long-URL weighted)": 0.9694309151499616,
+      "Gradient Boosting (balanced navigation)": 0.9699436042040502,
+      "Gradient Boosting (higher phishing recall)": 0.969751345808767,
+      "Gradient Boosting (higher navigation weight)": 0.9694309151499616,
+      "Previously deployed model": 0.9701358625993335
     },
     "validation_long_url_evaluation": {
       "Logistic Regression (original features)": {
         "legitimate_sitemap_urls": {
           "total": 603,
-          "flagged": 11
+          "flagged": 10
         },
         "synthetic_query_urls": {
           "total": 1119,
-          "flagged": 7
+          "flagged": 0
+        },
+        "public_navigation_urls": {
+          "total": 4,
+          "flagged": 4
+        },
+        "synthetic_home_query_urls": {
+          "total": 617,
+          "flagged": 5
+        },
+        "synthetic_alias_query_urls": {
+          "total": 24,
+          "flagged": 1
         },
         "phishing_urls": {
           "total": 663,
-          "flagged": 652
+          "flagged": 640
         }
       },
       "Random Forest (original features)": {
@@ -140,37 +170,73 @@
           "total": 1119,
           "flagged": 0
         },
+        "public_navigation_urls": {
+          "total": 4,
+          "flagged": 0
+        },
+        "synthetic_home_query_urls": {
+          "total": 617,
+          "flagged": 0
+        },
+        "synthetic_alias_query_urls": {
+          "total": 24,
+          "flagged": 0
+        },
         "phishing_urls": {
           "total": 663,
-          "flagged": 662
+          "flagged": 660
         }
       },
       "Gradient Boosting (expanded features)": {
         "legitimate_sitemap_urls": {
           "total": 603,
-          "flagged": 12
+          "flagged": 11
         },
         "synthetic_query_urls": {
           "total": 1119,
-          "flagged": 8
+          "flagged": 4
+        },
+        "public_navigation_urls": {
+          "total": 4,
+          "flagged": 0
+        },
+        "synthetic_home_query_urls": {
+          "total": 617,
+          "flagged": 0
+        },
+        "synthetic_alias_query_urls": {
+          "total": 24,
+          "flagged": 0
         },
         "phishing_urls": {
           "total": 663,
-          "flagged": 663
+          "flagged": 659
         }
       },
       "Gradient Boosting (regularized)": {
         "legitimate_sitemap_urls": {
           "total": 603,
-          "flagged": 32
+          "flagged": 10
         },
         "synthetic_query_urls": {
           "total": 1119,
-          "flagged": 19
+          "flagged": 20
+        },
+        "public_navigation_urls": {
+          "total": 4,
+          "flagged": 0
+        },
+        "synthetic_home_query_urls": {
+          "total": 617,
+          "flagged": 0
+        },
+        "synthetic_alias_query_urls": {
+          "total": 24,
+          "flagged": 0
         },
         "phishing_urls": {
           "total": 663,
-          "flagged": 663
+          "flagged": 659
         }
       },
       "Gradient Boosting (hostname features)": {
@@ -182,23 +248,47 @@
           "total": 1119,
           "flagged": 0
         },
+        "public_navigation_urls": {
+          "total": 4,
+          "flagged": 2
+        },
+        "synthetic_home_query_urls": {
+          "total": 617,
+          "flagged": 24
+        },
+        "synthetic_alias_query_urls": {
+          "total": 24,
+          "flagged": 0
+        },
         "phishing_urls": {
           "total": 663,
-          "flagged": 577
+          "flagged": 532
         }
       },
       "Gradient Boosting (account-weighted)": {
         "legitimate_sitemap_urls": {
           "total": 603,
-          "flagged": 51
+          "flagged": 39
         },
         "synthetic_query_urls": {
           "total": 1119,
-          "flagged": 12
+          "flagged": 6
+        },
+        "public_navigation_urls": {
+          "total": 4,
+          "flagged": 0
+        },
+        "synthetic_home_query_urls": {
+          "total": 617,
+          "flagged": 0
+        },
+        "synthetic_alias_query_urls": {
+          "total": 24,
+          "flagged": 0
         },
         "phishing_urls": {
           "total": 663,
-          "flagged": 663
+          "flagged": 659
         }
       },
       "Gradient Boosting (PhiUSIIL only)": {
@@ -210,6 +300,18 @@
           "total": 1119,
           "flagged": 1119
         },
+        "public_navigation_urls": {
+          "total": 4,
+          "flagged": 4
+        },
+        "synthetic_home_query_urls": {
+          "total": 617,
+          "flagged": 617
+        },
+        "synthetic_alias_query_urls": {
+          "total": 24,
+          "flagged": 24
+        },
         "phishing_urls": {
           "total": 663,
           "flagged": 663
@@ -218,10 +320,126 @@
       "Gradient Boosting (long-URL weighted)": {
         "legitimate_sitemap_urls": {
           "total": 603,
+          "flagged": 9
+        },
+        "synthetic_query_urls": {
+          "total": 1119,
+          "flagged": 8
+        },
+        "public_navigation_urls": {
+          "total": 4,
+          "flagged": 0
+        },
+        "synthetic_home_query_urls": {
+          "total": 617,
+          "flagged": 0
+        },
+        "synthetic_alias_query_urls": {
+          "total": 24,
+          "flagged": 0
+        },
+        "phishing_urls": {
+          "total": 663,
+          "flagged": 660
+        }
+      },
+      "Gradient Boosting (balanced navigation)": {
+        "legitimate_sitemap_urls": {
+          "total": 603,
+          "flagged": 0
+        },
+        "synthetic_query_urls": {
+          "total": 1119,
+          "flagged": 5
+        },
+        "public_navigation_urls": {
+          "total": 4,
+          "flagged": 0
+        },
+        "synthetic_home_query_urls": {
+          "total": 617,
+          "flagged": 0
+        },
+        "synthetic_alias_query_urls": {
+          "total": 24,
+          "flagged": 2
+        },
+        "phishing_urls": {
+          "total": 663,
+          "flagged": 661
+        }
+      },
+      "Gradient Boosting (higher phishing recall)": {
+        "legitimate_sitemap_urls": {
+          "total": 603,
+          "flagged": 0
+        },
+        "synthetic_query_urls": {
+          "total": 1119,
+          "flagged": 9
+        },
+        "public_navigation_urls": {
+          "total": 4,
+          "flagged": 0
+        },
+        "synthetic_home_query_urls": {
+          "total": 617,
+          "flagged": 0
+        },
+        "synthetic_alias_query_urls": {
+          "total": 24,
+          "flagged": 0
+        },
+        "phishing_urls": {
+          "total": 663,
+          "flagged": 661
+        }
+      },
+      "Gradient Boosting (higher navigation weight)": {
+        "legitimate_sitemap_urls": {
+          "total": 603,
+          "flagged": 0
+        },
+        "synthetic_query_urls": {
+          "total": 1119,
+          "flagged": 7
+        },
+        "public_navigation_urls": {
+          "total": 4,
+          "flagged": 0
+        },
+        "synthetic_home_query_urls": {
+          "total": 617,
+          "flagged": 0
+        },
+        "synthetic_alias_query_urls": {
+          "total": 24,
+          "flagged": 0
+        },
+        "phishing_urls": {
+          "total": 663,
+          "flagged": 660
+        }
+      },
+      "Previously deployed model": {
+        "legitimate_sitemap_urls": {
+          "total": 603,
           "flagged": 23
         },
         "synthetic_query_urls": {
           "total": 1119,
+          "flagged": 8
+        },
+        "public_navigation_urls": {
+          "total": 4,
+          "flagged": 2
+        },
+        "synthetic_home_query_urls": {
+          "total": 617,
+          "flagged": 522
+        },
+        "synthetic_alias_query_urls": {
+          "total": 24,
           "flagged": 8
         },
         "phishing_urls": {
@@ -236,14 +454,18 @@
       "train_examples": 32,
       "validation_examples": 8,
       "validation_flagged_by_model": {
-        "Logistic Regression (original features)": 3,
+        "Logistic Regression (original features)": 1,
         "Random Forest (original features)": 2,
         "Gradient Boosting (expanded features)": 2,
         "Gradient Boosting (regularized)": 2,
         "Gradient Boosting (hostname features)": 0,
         "Gradient Boosting (account-weighted)": 2,
         "Gradient Boosting (PhiUSIIL only)": 8,
-        "Gradient Boosting (long-URL weighted)": 2
+        "Gradient Boosting (long-URL weighted)": 2,
+        "Gradient Boosting (balanced navigation)": 2,
+        "Gradient Boosting (higher phishing recall)": 2,
+        "Gradient Boosting (higher navigation weight)": 2,
+        "Previously deployed model": 2
       }
     },
     "caution": "Raw model scores are not calibrated probabilities or safety guarantees."
@@ -252,12 +474,12 @@
     "Logistic Regression (original features)": {
       "confusion_matrix_labels_0_1": [
         [
-          18382,
-          1638
+          18379,
+          1641
         ],
         [
-          920,
-          27476
+          909,
+          28177
         ]
       ],
       "legitimate_account_paths": {
@@ -267,55 +489,67 @@
       "long_url_evaluation": {
         "legitimate_sitemap_urls": {
           "total": 320,
-          "flagged": 41
+          "flagged": 30
         },
         "synthetic_query_urls": {
           "total": 692,
-          "flagged": 47
+          "flagged": 40
+        },
+        "public_navigation_urls": {
+          "total": 2,
+          "flagged": 2
+        },
+        "synthetic_home_query_urls": {
+          "total": 605,
+          "flagged": 9
+        },
+        "synthetic_alias_query_urls": {
+          "total": 31,
+          "flagged": 2
         },
         "phishing_urls": {
           "total": 1234,
-          "flagged": 1197
+          "flagged": 1214
         }
       },
-      "phiusiil_test_accuracy": 0.9501789213598023,
+      "phiusiil_test_accuracy": 0.9503067223310897,
       "classification_report": {
         "Phishing": {
-          "precision": 0.9523365454357061,
-          "recall": 0.9181818181818182,
-          "f1-score": 0.9349473577132394,
+          "precision": 0.9528722521775197,
+          "recall": 0.9180319680319681,
+          "f1-score": 0.935127709372138,
           "support": 20020.0
         },
         "Legitimate": {
-          "precision": 0.9437384076389366,
-          "recall": 0.9676010705733202,
-          "f1-score": 0.9555207789949574,
-          "support": 28396.0
+          "precision": 0.944966127842243,
+          "recall": 0.9687478511998899,
+          "f1-score": 0.9567092217845987,
+          "support": 29086.0
         },
-        "accuracy": 0.9471662260409782,
+        "accuracy": 0.9480715187553456,
         "macro avg": {
-          "precision": 0.9480374765373214,
-          "recall": 0.9428914443775692,
-          "f1-score": 0.9452340683540984,
-          "support": 48416.0
+          "precision": 0.9489191900098813,
+          "recall": 0.9433899096159291,
+          "f1-score": 0.9459184655783683,
+          "support": 49106.0
         },
         "weighted avg": {
-          "precision": 0.9472937347764805,
-          "recall": 0.9471662260409782,
-          "f1-score": 0.9470136760938505,
-          "support": 48416.0
+          "precision": 0.9481893716249222,
+          "recall": 0.9480715187553456,
+          "f1-score": 0.9479106660378984,
+          "support": 49106.0
         }
       }
     },
     "Random Forest (original features)": {
       "confusion_matrix_labels_0_1": [
         [
-          19049,
-          971
+          19017,
+          1003
         ],
         [
-          916,
-          27480
+          826,
+          28260
         ]
       ],
       "legitimate_account_paths": {
@@ -325,55 +559,67 @@
       "long_url_evaluation": {
         "legitimate_sitemap_urls": {
           "total": 320,
-          "flagged": 179
+          "flagged": 169
         },
         "synthetic_query_urls": {
           "total": 692,
-          "flagged": 112
+          "flagged": 57
+        },
+        "public_navigation_urls": {
+          "total": 2,
+          "flagged": 0
+        },
+        "synthetic_home_query_urls": {
+          "total": 605,
+          "flagged": 0
+        },
+        "synthetic_alias_query_urls": {
+          "total": 31,
+          "flagged": 0
         },
         "phishing_urls": {
           "total": 1234,
-          "flagged": 1228
+          "flagged": 1194
         }
       },
-      "phiusiil_test_accuracy": 0.971798585669251,
+      "phiusiil_test_accuracy": 0.971138280650933,
       "classification_report": {
         "Phishing": {
-          "precision": 0.9541197094916103,
-          "recall": 0.9514985014985015,
-          "f1-score": 0.952807302738527,
+          "precision": 0.9583732298543567,
+          "recall": 0.9499000999000999,
+          "f1-score": 0.9541178536487469,
           "support": 20020.0
         },
         "Legitimate": {
-          "precision": 0.9658711468841166,
-          "recall": 0.967741935483871,
-          "f1-score": 0.9668056361813289,
-          "support": 28396.0
+          "precision": 0.9657246352048662,
+          "recall": 0.9716014577459946,
+          "f1-score": 0.9686541328900238,
+          "support": 29086.0
         },
-        "accuracy": 0.9610252808988764,
+        "accuracy": 0.962754042275893,
         "macro avg": {
-          "precision": 0.9599954281878634,
-          "recall": 0.9596202184911862,
-          "f1-score": 0.959806469459928,
-          "support": 48416.0
+          "precision": 0.9620489325296114,
+          "recall": 0.9607507788230473,
+          "f1-score": 0.9613859932693853,
+          "support": 49106.0
         },
         "weighted avg": {
-          "precision": 0.9610119314058041,
-          "recall": 0.9610252808988764,
-          "f1-score": 0.9610173299287494,
-          "support": 48416.0
+          "precision": 0.9627275445210964,
+          "recall": 0.962754042275893,
+          "f1-score": 0.96272784464805,
+          "support": 49106.0
         }
       }
     },
     "Gradient Boosting (expanded features)": {
       "confusion_matrix_labels_0_1": [
         [
-          19257,
-          763
+          19223,
+          797
         ],
         [
-          789,
-          27607
+          657,
+          28429
         ]
       ],
       "legitimate_account_paths": {
@@ -387,167 +633,63 @@
         },
         "synthetic_query_urls": {
           "total": 692,
-          "flagged": 290
+          "flagged": 142
+        },
+        "public_navigation_urls": {
+          "total": 2,
+          "flagged": 0
+        },
+        "synthetic_home_query_urls": {
+          "total": 605,
+          "flagged": 0
+        },
+        "synthetic_alias_query_urls": {
+          "total": 31,
+          "flagged": 0
         },
         "phishing_urls": {
           "total": 1234,
-          "flagged": 1088
+          "flagged": 1046
         }
       },
-      "phiusiil_test_accuracy": 0.9801908494504559,
+      "phiusiil_test_accuracy": 0.979466643946494,
       "classification_report": {
         "Phishing": {
-          "precision": 0.9606405267883867,
-          "recall": 0.9618881118881119,
-          "f1-score": 0.9612639145410073,
+          "precision": 0.9669517102615695,
+          "recall": 0.9601898101898102,
+          "f1-score": 0.9635588972431077,
           "support": 20020.0
         },
         "Legitimate": {
-          "precision": 0.9731053930207966,
-          "recall": 0.9722143963938583,
-          "f1-score": 0.9726596906599021,
-          "support": 28396.0
+          "precision": 0.9727297611715595,
+          "recall": 0.9774118132434848,
+          "f1-score": 0.9750651666895321,
+          "support": 29086.0
         },
-        "accuracy": 0.9679444811632518,
+        "accuracy": 0.970390583635401,
         "macro avg": {
-          "precision": 0.9668729599045917,
-          "recall": 0.967051254140985,
-          "f1-score": 0.9669618026004547,
-          "support": 48416.0
+          "precision": 0.9698407357165645,
+          "recall": 0.9688008117166476,
+          "f1-score": 0.96931203196632,
+          "support": 49106.0
         },
         "weighted avg": {
-          "precision": 0.9679511749529504,
-          "recall": 0.9679444811632518,
-          "f1-score": 0.9679475410006928,
-          "support": 48416.0
+          "precision": 0.9703741105541603,
+          "recall": 0.970390583635401,
+          "f1-score": 0.970374181589597,
+          "support": 49106.0
         }
       }
     },
     "Gradient Boosting (regularized)": {
       "confusion_matrix_labels_0_1": [
         [
-          19416,
-          604
+          19364,
+          656
         ],
         [
-          801,
-          27595
-        ]
-      ],
-      "legitimate_account_paths": {
-        "total": 0,
-        "flagged": 0
-      },
-      "long_url_evaluation": {
-        "legitimate_sitemap_urls": {
-          "total": 320,
-          "flagged": 156
-        },
-        "synthetic_query_urls": {
-          "total": 692,
-          "flagged": 289
-        },
-        "phishing_urls": {
-          "total": 1234,
-          "flagged": 1234
-        }
-      },
-      "phiusiil_test_accuracy": 0.98372667632274,
-      "classification_report": {
-        "Phishing": {
-          "precision": 0.9603798783202255,
-          "recall": 0.9698301698301698,
-          "f1-score": 0.9650818898029178,
-          "support": 20020.0
-        },
-        "Legitimate": {
-          "precision": 0.9785808007376148,
-          "recall": 0.9717918016622059,
-          "f1-score": 0.975174485378567,
-          "support": 28396.0
-        },
-        "accuracy": 0.970980667547918,
-        "macro avg": {
-          "precision": 0.9694803395289202,
-          "recall": 0.9708109857461878,
-          "f1-score": 0.9701281875907424,
-          "support": 48416.0
-        },
-        "weighted avg": {
-          "precision": 0.9710547253328697,
-          "recall": 0.970980667547918,
-          "f1-score": 0.9710012004433287,
-          "support": 48416.0
-        }
-      }
-    },
-    "Gradient Boosting (hostname features)": {
-      "confusion_matrix_labels_0_1": [
-        [
-          12564,
-          7456
-        ],
-        [
-          1196,
-          27200
-        ]
-      ],
-      "legitimate_account_paths": {
-        "total": 0,
-        "flagged": 0
-      },
-      "long_url_evaluation": {
-        "legitimate_sitemap_urls": {
-          "total": 320,
-          "flagged": 0
-        },
-        "synthetic_query_urls": {
-          "total": 692,
-          "flagged": 0
-        },
-        "phishing_urls": {
-          "total": 1234,
-          "flagged": 616
-        }
-      },
-      "phiusiil_test_accuracy": 0.8157109994035955,
-      "classification_report": {
-        "Phishing": {
-          "precision": 0.9130813953488373,
-          "recall": 0.6275724275724276,
-          "f1-score": 0.7438721136767318,
-          "support": 20020.0
-        },
-        "Legitimate": {
-          "precision": 0.7848568790397045,
-          "recall": 0.9578813917453163,
-          "f1-score": 0.8627799276787413,
-          "support": 28396.0
-        },
-        "accuracy": 0.8212987442167878,
-        "macro avg": {
-          "precision": 0.8489691371942709,
-          "recall": 0.7927269096588719,
-          "f1-score": 0.8033260206777366,
-          "support": 48416.0
-        },
-        "weighted avg": {
-          "precision": 0.837877674159269,
-          "recall": 0.8212987442167878,
-          "f1-score": 0.8136115858842885,
-          "support": 48416.0
-        }
-      }
-    },
-    "Gradient Boosting (account-weighted)": {
-      "confusion_matrix_labels_0_1": [
-        [
-          19090,
-          930
-        ],
-        [
-          796,
-          27600
+          773,
+          28313
         ]
       ],
       "legitimate_account_paths": {
@@ -561,39 +703,191 @@
         },
         "synthetic_query_urls": {
           "total": 692,
-          "flagged": 289
+          "flagged": 212
+        },
+        "public_navigation_urls": {
+          "total": 2,
+          "flagged": 0
+        },
+        "synthetic_home_query_urls": {
+          "total": 605,
+          "flagged": 0
+        },
+        "synthetic_alias_query_urls": {
+          "total": 31,
+          "flagged": 0
         },
         "phishing_urls": {
           "total": 1234,
-          "flagged": 920
+          "flagged": 1166
         }
       },
-      "phiusiil_test_accuracy": 0.9767189230638152,
+      "phiusiil_test_accuracy": 0.9825551674192724,
       "classification_report": {
         "Phishing": {
-          "precision": 0.9599718394850648,
-          "recall": 0.9535464535464535,
-          "f1-score": 0.9567483586428106,
+          "precision": 0.9616129512837066,
+          "recall": 0.9672327672327672,
+          "f1-score": 0.9644146724107877,
           "support": 20020.0
         },
         "Legitimate": {
-          "precision": 0.9674027339642481,
-          "recall": 0.9719678828003944,
-          "f1-score": 0.969679935354671,
-          "support": 28396.0
+          "precision": 0.9773551037315751,
+          "recall": 0.9734236402392904,
+          "f1-score": 0.9753854103867022,
+          "support": 29086.0
         },
-        "accuracy": 0.9643506278916061,
+        "accuracy": 0.9708996863927015,
         "macro avg": {
-          "precision": 0.9636872867246564,
-          "recall": 0.9627571681734239,
-          "f1-score": 0.9632141469987408,
-          "support": 48416.0
+          "precision": 0.9694840275076408,
+          "recall": 0.9703282037360288,
+          "f1-score": 0.969900041398745,
+          "support": 49106.0
         },
         "weighted avg": {
-          "precision": 0.9643300615527881,
-          "recall": 0.9643506278916061,
-          "f1-score": 0.9643327326578053,
-          "support": 48416.0
+          "precision": 0.9709371936593573,
+          "recall": 0.9708996863927015,
+          "f1-score": 0.9709127558378119,
+          "support": 49106.0
+        }
+      }
+    },
+    "Gradient Boosting (hostname features)": {
+      "confusion_matrix_labels_0_1": [
+        [
+          12566,
+          7454
+        ],
+        [
+          1161,
+          27925
+        ]
+      ],
+      "legitimate_account_paths": {
+        "total": 0,
+        "flagged": 0
+      },
+      "long_url_evaluation": {
+        "legitimate_sitemap_urls": {
+          "total": 320,
+          "flagged": 0
+        },
+        "synthetic_query_urls": {
+          "total": 692,
+          "flagged": 0
+        },
+        "public_navigation_urls": {
+          "total": 2,
+          "flagged": 0
+        },
+        "synthetic_home_query_urls": {
+          "total": 605,
+          "flagged": 30
+        },
+        "synthetic_alias_query_urls": {
+          "total": 31,
+          "flagged": 0
+        },
+        "phishing_urls": {
+          "total": 1234,
+          "flagged": 619
+        }
+      },
+      "phiusiil_test_accuracy": 0.8171381102496379,
+      "classification_report": {
+        "Phishing": {
+          "precision": 0.9154221607051796,
+          "recall": 0.6276723276723277,
+          "f1-score": 0.744718049011764,
+          "support": 20020.0
+        },
+        "Legitimate": {
+          "precision": 0.7893100426806863,
+          "recall": 0.9600838891562952,
+          "f1-score": 0.8663615915613123,
+          "support": 29086.0
+        },
+        "accuracy": 0.8245631898342362,
+        "macro avg": {
+          "precision": 0.8523661016929329,
+          "recall": 0.7938781084143114,
+          "f1-score": 0.8055398202865381,
+          "support": 49106.0
+        },
+        "weighted avg": {
+          "precision": 0.8407246275145225,
+          "recall": 0.8245631898342362,
+          "f1-score": 0.8167687979751526,
+          "support": 49106.0
+        }
+      }
+    },
+    "Gradient Boosting (account-weighted)": {
+      "confusion_matrix_labels_0_1": [
+        [
+          19178,
+          842
+        ],
+        [
+          767,
+          28319
+        ]
+      ],
+      "legitimate_account_paths": {
+        "total": 0,
+        "flagged": 0
+      },
+      "long_url_evaluation": {
+        "legitimate_sitemap_urls": {
+          "total": 320,
+          "flagged": 151
+        },
+        "synthetic_query_urls": {
+          "total": 692,
+          "flagged": 226
+        },
+        "public_navigation_urls": {
+          "total": 2,
+          "flagged": 0
+        },
+        "synthetic_home_query_urls": {
+          "total": 605,
+          "flagged": 0
+        },
+        "synthetic_alias_query_urls": {
+          "total": 31,
+          "flagged": 0
+        },
+        "phishing_urls": {
+          "total": 1234,
+          "flagged": 1023
+        }
+      },
+      "phiusiil_test_accuracy": 0.9787211382806509,
+      "classification_report": {
+        "Phishing": {
+          "precision": 0.9615442466783655,
+          "recall": 0.9579420579420579,
+          "f1-score": 0.9597397723007631,
+          "support": 20020.0
+        },
+        "Legitimate": {
+          "precision": 0.9711258187304962,
+          "recall": 0.9736299250498521,
+          "f1-score": 0.9723762597215307,
+          "support": 29086.0
+        },
+        "accuracy": 0.9672341465401376,
+        "macro avg": {
+          "precision": 0.9663350327044309,
+          "recall": 0.965785991495955,
+          "f1-score": 0.9660580160111469,
+          "support": 49106.0
+        },
+        "weighted avg": {
+          "precision": 0.9672195125258846,
+          "recall": 0.9672341465401376,
+          "f1-score": 0.9672244966342549,
+          "support": 49106.0
         }
       }
     },
@@ -604,7 +898,7 @@
           576
         ],
         [
-          1640,
+          2330,
           26756
         ]
       ],
@@ -621,6 +915,18 @@
           "total": 692,
           "flagged": 692
         },
+        "public_navigation_urls": {
+          "total": 2,
+          "flagged": 2
+        },
+        "synthetic_home_query_urls": {
+          "total": 605,
+          "flagged": 605
+        },
+        "synthetic_alias_query_urls": {
+          "total": 31,
+          "flagged": 31
+        },
         "phishing_urls": {
           "total": 1234,
           "flagged": 1234
@@ -629,41 +935,321 @@
       "phiusiil_test_accuracy": 0.9840674789128397,
       "classification_report": {
         "Phishing": {
-          "precision": 0.9222158983115158,
+          "precision": 0.8929916414071829,
           "recall": 0.9712287712287713,
-          "f1-score": 0.9460879719735306,
+          "f1-score": 0.9304684882997559,
           "support": 20020.0
         },
         "Legitimate": {
           "precision": 0.978925801258598,
-          "recall": 0.9422453866741795,
-          "f1-score": 0.9602354292276772,
-          "support": 28396.0
+          "recall": 0.9198927318985078,
+          "f1-score": 0.9484916161508739,
+          "support": 29086.0
         },
-        "accuracy": 0.9542300066093853,
+        "accuracy": 0.940821895491386,
         "macro avg": {
-          "precision": 0.9505708497850569,
-          "recall": 0.9567370789514753,
-          "f1-score": 0.9531617006006039,
-          "support": 48416.0
+          "precision": 0.9359587213328904,
+          "recall": 0.9455607515636395,
+          "f1-score": 0.9394800522253148,
+          "support": 49106.0
         },
         "weighted avg": {
-          "precision": 0.9554762751308594,
-          "recall": 0.9542300066093853,
-          "f1-score": 0.9543854603283876,
-          "support": 48416.0
+          "precision": 0.9438913476230886,
+          "recall": 0.940821895491386,
+          "f1-score": 0.9411437763842593,
+          "support": 49106.0
         }
       }
     },
     "Gradient Boosting (long-URL weighted)": {
       "confusion_matrix_labels_0_1": [
         [
+          19091,
+          929
+        ],
+        [
+          738,
+          28348
+        ]
+      ],
+      "legitimate_account_paths": {
+        "total": 0,
+        "flagged": 0
+      },
+      "long_url_evaluation": {
+        "legitimate_sitemap_urls": {
+          "total": 320,
+          "flagged": 151
+        },
+        "synthetic_query_urls": {
+          "total": 692,
+          "flagged": 170
+        },
+        "public_navigation_urls": {
+          "total": 2,
+          "flagged": 0
+        },
+        "synthetic_home_query_urls": {
+          "total": 605,
+          "flagged": 0
+        },
+        "synthetic_alias_query_urls": {
+          "total": 31,
+          "flagged": 0
+        },
+        "phishing_urls": {
+          "total": 1234,
+          "flagged": 912
+        }
+      },
+      "phiusiil_test_accuracy": 0.9766976229019341,
+      "classification_report": {
+        "Phishing": {
+          "precision": 0.9627817842553835,
+          "recall": 0.9535964035964036,
+          "f1-score": 0.9581670807297549,
+          "support": 20020.0
+        },
+        "Legitimate": {
+          "precision": 0.9682686067561567,
+          "recall": 0.9746269683009008,
+          "f1-score": 0.9714373832736494,
+          "support": 29086.0
+        },
+        "accuracy": 0.9660530281432004,
+        "macro avg": {
+          "precision": 0.9655251955057701,
+          "recall": 0.9641116859486523,
+          "f1-score": 0.9648022320017021,
+          "support": 49106.0
+        },
+        "weighted avg": {
+          "precision": 0.9660316868998158,
+          "recall": 0.9660530281432004,
+          "f1-score": 0.96602722042331,
+          "support": 49106.0
+        }
+      }
+    },
+    "Gradient Boosting (balanced navigation)": {
+      "confusion_matrix_labels_0_1": [
+        [
+          19163,
+          857
+        ],
+        [
+          711,
+          28375
+        ]
+      ],
+      "legitimate_account_paths": {
+        "total": 0,
+        "flagged": 0
+      },
+      "long_url_evaluation": {
+        "legitimate_sitemap_urls": {
+          "total": 320,
+          "flagged": 151
+        },
+        "synthetic_query_urls": {
+          "total": 692,
+          "flagged": 153
+        },
+        "public_navigation_urls": {
+          "total": 2,
+          "flagged": 0
+        },
+        "synthetic_home_query_urls": {
+          "total": 605,
+          "flagged": 0
+        },
+        "synthetic_alias_query_urls": {
+          "total": 31,
+          "flagged": 0
+        },
+        "phishing_urls": {
+          "total": 1234,
+          "flagged": 981
+        }
+      },
+      "phiusiil_test_accuracy": 0.9783164352049075,
+      "classification_report": {
+        "Phishing": {
+          "precision": 0.9642246150749724,
+          "recall": 0.9571928071928072,
+          "f1-score": 0.9606958439865644,
+          "support": 20020.0
+        },
+        "Legitimate": {
+          "precision": 0.9706828133552271,
+          "recall": 0.9755552499484288,
+          "f1-score": 0.9731129325422683,
+          "support": 29086.0
+        },
+        "accuracy": 0.9680690750621105,
+        "macro avg": {
+          "precision": 0.9674537142150997,
+          "recall": 0.9663740285706179,
+          "f1-score": 0.9669043882644164,
+          "support": 49106.0
+        },
+        "weighted avg": {
+          "precision": 0.9680498738046487,
+          "recall": 0.9680690750621105,
+          "f1-score": 0.9680506160659681,
+          "support": 49106.0
+        }
+      }
+    },
+    "Gradient Boosting (higher phishing recall)": {
+      "confusion_matrix_labels_0_1": [
+        [
+          19416,
+          604
+        ],
+        [
+          733,
+          28353
+        ]
+      ],
+      "legitimate_account_paths": {
+        "total": 0,
+        "flagged": 0
+      },
+      "long_url_evaluation": {
+        "legitimate_sitemap_urls": {
+          "total": 320,
+          "flagged": 151
+        },
+        "synthetic_query_urls": {
+          "total": 692,
+          "flagged": 172
+        },
+        "public_navigation_urls": {
+          "total": 2,
+          "flagged": 0
+        },
+        "synthetic_home_query_urls": {
+          "total": 605,
+          "flagged": 0
+        },
+        "synthetic_alias_query_urls": {
+          "total": 31,
+          "flagged": 0
+        },
+        "phishing_urls": {
+          "total": 1234,
+          "flagged": 1229
+        }
+      },
+      "phiusiil_test_accuracy": 0.98372667632274,
+      "classification_report": {
+        "Phishing": {
+          "precision": 0.9636210233758499,
+          "recall": 0.9698301698301698,
+          "f1-score": 0.9667156264781299,
+          "support": 20020.0
+        },
+        "Legitimate": {
+          "precision": 0.9791414856511379,
+          "recall": 0.9747988723097023,
+          "f1-score": 0.9769653532725738,
+          "support": 29086.0
+        },
+        "accuracy": 0.9727731845395675,
+        "macro avg": {
+          "precision": 0.9713812545134939,
+          "recall": 0.972314521069936,
+          "f1-score": 0.9718404898753519,
+          "support": 49106.0
+        },
+        "weighted avg": {
+          "precision": 0.9728139563318843,
+          "recall": 0.9727731845395675,
+          "f1-score": 0.9727866474031328,
+          "support": 49106.0
+        }
+      }
+    },
+    "Gradient Boosting (higher navigation weight)": {
+      "confusion_matrix_labels_0_1": [
+        [
+          19422,
+          598
+        ],
+        [
+          892,
+          28194
+        ]
+      ],
+      "legitimate_account_paths": {
+        "total": 0,
+        "flagged": 0
+      },
+      "long_url_evaluation": {
+        "legitimate_sitemap_urls": {
+          "total": 320,
+          "flagged": 158
+        },
+        "synthetic_query_urls": {
+          "total": 692,
+          "flagged": 294
+        },
+        "public_navigation_urls": {
+          "total": 2,
+          "flagged": 0
+        },
+        "synthetic_home_query_urls": {
+          "total": 605,
+          "flagged": 0
+        },
+        "synthetic_alias_query_urls": {
+          "total": 31,
+          "flagged": 0
+        },
+        "phishing_urls": {
+          "total": 1234,
+          "flagged": 1232
+        }
+      },
+      "phiusiil_test_accuracy": 0.9837692766465025,
+      "classification_report": {
+        "Phishing": {
+          "precision": 0.9560893964753372,
+          "recall": 0.9701298701298702,
+          "f1-score": 0.9630584618436059,
+          "support": 20020.0
+        },
+        "Legitimate": {
+          "precision": 0.9792303417616004,
+          "recall": 0.969332324829815,
+          "f1-score": 0.9742561940633747,
+          "support": 29086.0
+        },
+        "accuracy": 0.9696574756648882,
+        "macro avg": {
+          "precision": 0.9676598691184688,
+          "recall": 0.9697310974798425,
+          "f1-score": 0.9686573279534902,
+          "support": 49106.0
+        },
+        "weighted avg": {
+          "precision": 0.969796021624937,
+          "recall": 0.9696574756648882,
+          "f1-score": 0.969690996347418,
+          "support": 49106.0
+        }
+      }
+    },
+    "Previously deployed model": {
+      "confusion_matrix_labels_0_1": [
+        [
           19390,
           630
         ],
         [
-          892,
-          27504
+          1443,
+          27643
         ]
       ],
       "legitimate_account_paths": {
@@ -679,6 +1265,18 @@
           "total": 692,
           "flagged": 289
         },
+        "public_navigation_urls": {
+          "total": 2,
+          "flagged": 2
+        },
+        "synthetic_home_query_urls": {
+          "total": 605,
+          "flagged": 505
+        },
+        "synthetic_alias_query_urls": {
+          "total": 31,
+          "flagged": 11
+        },
         "phishing_urls": {
           "total": 1234,
           "flagged": 1219
@@ -687,29 +1285,29 @@
       "phiusiil_test_accuracy": 0.9830663713044219,
       "classification_report": {
         "Phishing": {
-          "precision": 0.9560201163593334,
+          "precision": 0.9307348917582682,
           "recall": 0.9685314685314685,
-          "f1-score": 0.9622351248077019,
+          "f1-score": 0.9492570925023867,
           "support": 20020.0
         },
         "Legitimate": {
-          "precision": 0.9776071657069738,
-          "recall": 0.9685871249471757,
-          "f1-score": 0.9730762427029895,
-          "support": 28396.0
+          "precision": 0.9777172567467195,
+          "recall": 0.9503885030598913,
+          "f1-score": 0.963859202566293,
+          "support": 29086.0
         },
-        "accuracy": 0.9685641110376735,
+        "accuracy": 0.9577851993646398,
         "macro avg": {
-          "precision": 0.9668136410331536,
-          "recall": 0.9685592967393222,
-          "f1-score": 0.9676556837553457,
-          "support": 48416.0
+          "precision": 0.9542260742524938,
+          "recall": 0.9594599857956799,
+          "f1-score": 0.9565581475343399,
+          "support": 49106.0
         },
         "weighted avg": {
-          "precision": 0.9686809279355807,
-          "recall": 0.9685641110376735,
-          "f1-score": 0.9685934440359445,
-          "support": 48416.0
+          "precision": 0.958563040417375,
+          "recall": 0.9577851993646398,
+          "f1-score": 0.9579060757899438,
+          "support": 49106.0
         }
       }
     }

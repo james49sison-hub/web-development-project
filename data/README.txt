@@ -19,3 +19,14 @@ query variants from them. The variants are counted separately in evaluation.
 Each supplemental hostname stays in one partition. Hostnames already in
 PhiUSIIL retain their original partition. The two example.com demo addresses
 are not included in the supplement.
+
+LEGITIMATE_QUERY_URLS.csv adds same-host public navigation links. It contains
+publicly linked search and navigation URLs and a small set of long public
+search requests and homepage aliases verified to respond with HTML. The source
+page or search endpoint for each example is recorded in source_page.
+
+When the navigation supplement is present, the trainer also makes controlled
+query variants from labeled PhiUSIIL homepages and verified homepage aliases. These exercise search,
+language, and tracking parameter layouts. These generated examples are
+measured separately from public sitemap and navigation URLs. The Booking.com
+and Google Translate examples provided for review are not explicit training rows.

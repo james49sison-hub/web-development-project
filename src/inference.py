@@ -18,6 +18,7 @@ GOOGLE_SERVICE_HOSTS = {
     "accounts.google.com": "Google Accounts",
     "workspace.google.com": "Google Workspace",
 }
+BOOKING_SERVICE_HOSTS = frozenset({"booking.com", "www.booking.com"})
 KNOWN_ROUTE_MAX_RISK = 0.05
 INSPECTION_WARNING_MIN_RISK = 0.90
 SAFE_SCORE_MAX = 0.05
@@ -54,8 +55,9 @@ def assess_risk(scan: dict) -> RiskAssessment:
     page_check = scan.get("page_check") or {}
     redirects = page_check.get("redirects", [])
     recognized_route = scan.get("recognized_service_route", False)
+    service_hosts = BOOKING_SERVICE_HOSTS if scan.get("recognized_service") == "Booking.com" else GOOGLE_SERVICE_HOSTS
     outside_service = recognized_route and any(
-        urlsplit(hop["destination"]).hostname not in GOOGLE_SERVICE_HOSTS for hop in redirects
+        urlsplit(hop["destination"]).hostname not in service_hosts for hop in redirects
     )
     inspection_warning = outside_service or bool(page_check.get("warning")) or any(
         hop["https_downgraded"] for hop in redirects
@@ -123,17 +125,28 @@ def assess_site_indicators(scan: dict) -> list[SiteIndicator]:
     return indicators
 
 
-def google_service_identity(parts: SplitResult) -> tuple[str | None, str | None]:
-    """Recognize exact Google hosts and a narrow set of routine navigation routes."""
+def recognized_service_identity(parts: SplitResult) -> tuple[str | None, str | None]:
+    """Recognize exact provider hosts and a narrow set of public navigation routes."""
     if (parts.scheme != "https" or parts.username is not None or parts.password is not None
             or parts.port not in (None, 443)):
         return None, None
     host = parts.hostname or ""
+    path = parts.path or "/"
+    if host in BOOKING_SERVICE_HOSTS:
+        pairs = parse_qsl(parts.query, keep_blank_values=True)
+        params = dict(pairs)
+        homepage = (
+            path in {"/", "/index.html"} and not parts.fragment
+            and len(pairs) == len(params) and params.keys() <= {"aid", "label"}
+            and re.fullmatch(r"[0-9]{1,20}", params.get("aid", "0"))
+            and re.fullmatch(r"[A-Za-z0-9_-]{1,200}", params.get("label", "x"))
+        )
+        return "Booking.com", "Recognized Booking.com homepage" if homepage else None
+
     service = GOOGLE_SERVICE_HOSTS.get(host)
     if service is None:
         return None, None
 
-    path = parts.path or "/"
     if host == "workspace.google.com":
         gmail_path = re.fullmatch(r"(?:/intl/[a-z]{2,3}(?:-[A-Za-z0-9]{2,8}){0,2})?/(?:products/)?gmail/?", path)
         recognized = gmail_path and not parts.query and not parts.fragment
@@ -197,7 +210,7 @@ def analyze_url(model, raw_url: str) -> dict:
     if prediction not in (0, 1):
         raise ValueError("Unexpected model prediction class.")
     parts = urlsplit(normalized)
-    service, service_verdict = google_service_identity(parts)
+    service, service_verdict = recognized_service_identity(parts)
     model_verdict = "Potentially phishing" if prediction == 0 else "Likely legitimate"
     return {
         "timestamp_utc": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC"),
@@ -248,8 +261,9 @@ def explain_risk_score(scan: dict, assessment: RiskAssessment) -> list[str]:
             "See Webpage inspection for the warning."
         )
     elif scan.get("recognized_service_route"):
+        service = scan.get("recognized_service") or "service"
         explanation.append(
-            "The HTTPS address matches a recognized Google route. "
+            f"The HTTPS address matches a recognized {service} page. "
             f"PhishGuard caps its URL-only score at {format_model_score(KNOWN_ROUTE_MAX_RISK)}."
         )
 

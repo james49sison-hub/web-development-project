@@ -102,7 +102,7 @@ def show_model_evaluation(bundle: dict) -> None:
     audit = bundle.get("dataset_audit", {})
     supplement = audit.get("legitimate_url_supplement")
     if supplement:
-        st.write("Held-out results include PhiUSIIL URLs, public sitemap URLs, and synthetic query variants.")
+        st.write("Held-out results include PhiUSIIL URLs, public links, and synthetic query variants.")
     else:
         st.write("Performance on held-out URLs from the PhiUSIIL dataset.")
     scores=bundle.get("evaluation",{})
@@ -127,12 +127,15 @@ def show_model_evaluation(bundle: dict) -> None:
         st.caption(f"Counts for URLs with at least {supplement['long_url_cutoff']} characters in the extracted URL features.")
         cohorts = (
             ("legitimate_sitemap_urls", "Legitimate sitemap URLs", "Incorrectly flagged"),
+            ("public_navigation_urls", "Legitimate public navigation URLs", "Incorrectly flagged"),
             ("synthetic_query_urls", "Synthetic legitimate query variants", "Incorrectly flagged"),
+            ("synthetic_home_query_urls", "Synthetic legitimate homepage queries", "Incorrectly flagged"),
+            ("synthetic_alias_query_urls", "Synthetic legitimate homepage alias queries", "Incorrectly flagged"),
             ("phishing_urls", "Phishing URLs", "Correctly flagged"),
         )
         st.table(pd.DataFrame([
             {"Test group": label, "Result": outcome, "Flagged": f"{long_urls[key]['flagged']:,} / {long_urls[key]['total']:,}"}
-            for key, label, outcome in cohorts
+            for key, label, outcome in cohorts if key in long_urls and long_urls[key]["total"]
         ]))
     matrices = {
         name: result["confusion_matrix_labels_0_1"]
@@ -335,7 +338,7 @@ def show_webpage_inspection(page_check: dict | None, assessment: RiskAssessment)
         st.subheader("Redirect trace")
         if redirects:
             if assessment.outside_service:
-                st.warning("A redirect points outside the Google service hostnames PhishGuard recognizes.")
+                st.warning("A redirect points outside the recognized service’s hostnames.")
             if any(hop["https_downgraded"] for hop in redirects):
                 st.warning("The server directed this scan from HTTPS to unencrypted HTTP.")
             if any(hop["hostname_changed"] for hop in redirects):
@@ -576,7 +579,8 @@ if page == "URL scanner":
         elif assessment.inspection_status == "Incomplete":
             description = None
         elif recognized_route:
-            description = "The HTTPS hostname and route match a known Google page. Only open links you trust."
+            service = raw_html(scan.get("recognized_service") or "service")
+            description = f"The HTTPS address matches a recognized {service} page. Only open links you trust."
         elif assessment.safety_label == "Unsafe":
             description = "Verify the destination before sharing personal information."
         elif assessment.safety_label == "Use caution":
