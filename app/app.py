@@ -364,8 +364,11 @@ def show_webpage_inspection(page_check: dict | None, assessment: RiskAssessment)
 
 
 def show_score_explanation(scan: dict, assessment: RiskAssessment) -> None:
-    with st.container(border=True):
-        st.markdown("**Why this score?**")
+    publisher_unverified = scan.get("apps_script_publisher_unverified") and not assessment.inspection_warning
+    explanation_panel = st.expander("Why this result?") if publisher_unverified else st.container(border=True)
+    with explanation_panel:
+        if not publisher_unverified:
+            st.markdown("**Why this score?**")
         for explanation in explain_risk_score(scan, assessment):
             st.write(explanation)
         if scan["observations"]:
@@ -579,6 +582,7 @@ if page == "URL scanner":
         recognized_route = scan.get("recognized_service_route", False)
         page_check = scan.get("page_check")
         assessment = assess_risk(scan)
+        publisher_unverified = scan.get("apps_script_publisher_unverified") and not assessment.inspection_warning
         age_rating = (page_check or {}).get("age_rating")
         age_signal_found = age_rating in {"adult_rating", "age_gate"}
         age_status = "Signal found" if age_signal_found else "Unknown" if age_rating else "Not checked"
@@ -587,7 +591,7 @@ if page == "URL scanner":
         }[assessment.safety_label]
         if assessment.inspection_warning:
             description = "Review the warning in Webpage inspection."
-        elif scan.get("apps_script_publisher_unverified"):
+        elif publisher_unverified:
             description = "Confirm who published this app before sharing information."
         elif assessment.inspection_status == "Incomplete":
             description = None
@@ -603,12 +607,15 @@ if page == "URL scanner":
         description_html = (
             f'<p class="pg-result-desc">{assessment.verdict}. {description}</p>' if description else ""
         )
-        if assessment.score is None:
+        if publisher_unverified:
+            score_label = "URL model signal"
+            signal = "High" if scan["prediction"] == 0 else "Low"
+            score_display = f'<div class="pg-score-number">{signal}</div><p class="pg-result-desc">Score in Technical details</p>'
+        elif assessment.score is None:
             score_label = "URL-only risk score"
             score_display = f'<div class="pg-score-number">{raw_html(format_model_score(url_only_risk_score(scan)))}</div>'
         else:
-            score_label = ("URL-only risk score" if scan.get("apps_script_publisher_unverified")
-                           and not assessment.inspection_warning else "Phishing risk score")
+            score_label = "Phishing risk score"
             score_display = (
                 f'<div class="pg-score-number">{raw_html(assessment.displayed_score)}</div>'
                 '<div class="pg-score-track">'
@@ -751,17 +758,19 @@ elif page == "QR Code Scanner":
         st.code(scan["normalized_url"], language=None)
         verdict_column, score_column = st.columns(2)
         assessment = assess_risk(scan)
+        publisher_unverified = scan.get("apps_script_publisher_unverified") and not assessment.inspection_warning
         verdict_column.metric("Safety result", assessment.safety_label)
         verdict_column.caption(f"Safety level: {assessment.safety_level}")
         verdict_column.caption(assessment.verdict)
         if assessment.safety_label == "Safe":
             verdict_column.caption("Only open links you trust.")
-        if assessment.score is None:
+        if publisher_unverified:
+            score_column.metric("URL model signal", "High" if scan["prediction"] == 0 else "Low")
+            score_column.caption("Score in Technical details")
+        elif assessment.score is None:
             score_column.metric("URL-only risk score", format_model_score(url_only_risk_score(scan)))
         else:
-            score_label = ("URL-only risk score" if scan.get("apps_script_publisher_unverified")
-                           and not assessment.inspection_warning else "Phishing risk score")
-            score_column.metric(score_label, assessment.displayed_score)
+            score_column.metric("Phishing risk score", assessment.displayed_score)
         st.caption(f"Webpage inspection: {assessment.inspection_status}")
         show_site_indicators(scan, assessment)
         show_score_explanation(scan, assessment)
