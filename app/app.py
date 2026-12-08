@@ -864,10 +864,8 @@ elif page == "Compare URLs":
             st.caption(f"The addresses differ in {', '.join(differences)}.")
 
         details = {}
-        assessments = {}
         for label, scan in comparison.items():
             assessment = assess_risk(scan)
-            assessments[label] = assessment
             parts = parsed[label]
             domain = domains[label]
             website_domain = domain.top_domain_under_public_suffix
@@ -941,11 +939,6 @@ elif page == "Compare URLs":
                     st.write("Organization information is unavailable for this address.")
                 st.caption("Page path")
                 st.text(path)
-        with st.expander("Why each link got its result"):
-            for column, (label, scan) in zip(st.columns(2), comparison.items()):
-                column.markdown(f"**{label}**")
-                for explanation in explain_risk_score(scan, assessments[label]):
-                    column.write(explanation)
 
 else:
     section("Safety & help", "How to interpret a scan and verify a link before you use it.")
