@@ -52,3 +52,14 @@ SERVICE_PROFILES = {
         "https://developer.mozilla.org/en-US/about",
     ),
 }
+
+PAGE_PROFILES = {
+    ("support.google.com", "/accounts"): (
+        "Google Account Help", "Help with Google Account settings, security, and account recovery.",
+        "https://support.google.com/accounts/?hl=en",
+    ),
+    ("support.google.com", "/mail"): (
+        "Gmail Help", "Help with sending email, organizing your inbox, and changing Gmail settings.",
+        "https://support.google.com/mail/?hl=en",
+    ),
+}
