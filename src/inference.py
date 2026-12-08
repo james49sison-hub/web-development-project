@@ -21,6 +21,7 @@ GOOGLE_SERVICE_HOSTS = {
 BOOKING_SERVICE_HOSTS = frozenset({"booking.com", "www.booking.com"})
 MSN_SERVICE_HOSTS = frozenset({"msn.com", "www.msn.com"})
 CHATGPT_SERVICE_HOSTS = frozenset({"chatgpt.com"})
+APPS_SCRIPT_HOSTS = frozenset({"script.google.com", "script.googleusercontent.com", "accounts.google.com"})
 SERVICE_REDIRECT_HOSTS = {
     "Booking.com": BOOKING_SERVICE_HOSTS,
     "MSN": MSN_SERVICE_HOSTS,
@@ -62,8 +63,11 @@ def assess_risk(scan: dict) -> RiskAssessment:
     page_check = scan.get("page_check") or {}
     redirects = page_check.get("redirects", [])
     recognized_route = scan.get("recognized_service_route", False)
-    service_hosts = SERVICE_REDIRECT_HOSTS.get(scan.get("recognized_service"), GOOGLE_SERVICE_HOSTS)
-    outside_service = recognized_route and any(
+    publisher_unverified = scan.get("apps_script_publisher_unverified", False)
+    service_hosts = APPS_SCRIPT_HOSTS if publisher_unverified else SERVICE_REDIRECT_HOSTS.get(
+        scan.get("recognized_service"), GOOGLE_SERVICE_HOSTS,
+    )
+    outside_service = (recognized_route or publisher_unverified) and any(
         urlsplit(hop["destination"]).hostname not in service_hosts for hop in redirects
     )
     inspection_warning = outside_service or bool(page_check.get("warning")) or any(
@@ -81,11 +85,16 @@ def assess_risk(scan: dict) -> RiskAssessment:
     if inspection_warning:
         score = max(scan["score"], INSPECTION_WARNING_MIN_RISK)
         verdict = "Webpage warning detected"
-    elif incomplete:
-        score = None
-        verdict = "Incomplete check"
+    elif incomplete or publisher_unverified:
+        if incomplete:
+            score = None
+        verdict = "Apps Script publisher unverified" if publisher_unverified else "Incomplete check"
 
-    if inspection_warning or (scan["prediction"] == 0 and not recognized_route):
+    if inspection_warning:
+        safety_level = "High phishing risk"
+    elif publisher_unverified:
+        safety_level = "Undetermined"
+    elif scan["prediction"] == 0 and not recognized_route:
         safety_level = "High phishing risk"
     elif incomplete:
         safety_level = "Undetermined"
@@ -204,6 +213,23 @@ def recognized_service_identity(parts: SplitResult) -> tuple[str | None, str | N
     return service, f"Recognized {service} page" if recognized else None
 
 
+def is_apps_script_deployment(parts: SplitResult) -> bool:
+    """Identify a Google-hosted deployment whose publisher still needs verification."""
+    if (parts.scheme != "https" or parts.hostname != "script.google.com"
+            or parts.username is not None or parts.password is not None
+            or parts.port not in (None, 443) or parts.fragment):
+        return False
+    if not re.fullmatch(r"/(?:a/macros/(?:[A-Za-z0-9-]+\.)+[A-Za-z0-9-]+|macros)/s/[A-Za-z0-9_-]+/exec/?", parts.path):
+        return False
+    if not parts.query:
+        return True
+    pairs = parse_qsl(parts.query, keep_blank_values=True)
+    return (
+        len(pairs) == 1 and pairs[0][0] == "fbclid"
+        and re.fullmatch(r"[A-Za-z0-9_-]{1,256}", pairs[0][1]) is not None
+    )
+
+
 def embedded_query_links(parts: SplitResult) -> list[dict[str, str]]:
     """Identify link-valued query parameters without resolving or visiting them."""
     links = []
@@ -252,6 +278,7 @@ def analyze_url(model, raw_url: str) -> dict:
         "model_verdict": model_verdict,
         "recognized_service": service,
         "recognized_service_route": service_verdict is not None,
+        "apps_script_publisher_unverified": is_apps_script_deployment(parts),
         "score": max(0.0, min(1.0, score)),
         "observations": explain_url_signals(normalized),
         "embedded_links": embedded_query_links(parts),
@@ -283,6 +310,8 @@ def explain_risk_score(scan: dict, assessment: RiskAssessment) -> list[str]:
     ]
     if features.get("search_text_account_word_count"):
         explanation.append("A search parameter includes account or security terms. The model measures search text separately from the hostname and path.")
+    if scan.get("apps_script_publisher_unverified"):
+        explanation.append("Google hosts this web app. Confirm its publisher with the organization that shared it before submitting information.")
     if assessment.inspection_warning:
         explanation.append(
             f"A webpage or redirect warning sets a minimum displayed score of "
@@ -300,12 +329,12 @@ def explain_risk_score(scan: dict, assessment: RiskAssessment) -> list[str]:
         page_check = scan["page_check"]
         reason = page_check.get("reason") or inspection_limit_notice(page_check)
         explanation.append(f"Webpage inspection was incomplete. {reason}")
-        if assessment.safety_level == "Undetermined":
+        if assessment.safety_level == "Undetermined" and not scan.get("apps_script_publisher_unverified"):
             explanation.append(
                 "The URL scan did not flag phishing, and the webpage check could not finish. "
                 "The displayed percentage covers the URL only."
             )
-        elif assessment.score is None:
+        elif assessment.score is None and not scan.get("apps_script_publisher_unverified"):
             explanation.append("The URL scan still flagged phishing. The displayed percentage covers the URL only.")
     elif assessment.inspection_status == "Not requested":
         explanation.append("Webpage inspection was off for this scan.")

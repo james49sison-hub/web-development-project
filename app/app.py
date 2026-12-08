@@ -305,7 +305,7 @@ def browser_history_component():
 
 def save_scan_in_browser(scan: dict, source: str) -> None:
     assessment = assess_risk(scan)
-    url_only = assessment.score is None
+    url_only = assessment.score is None or (scan.get("apps_script_publisher_unverified") and not assessment.inspection_warning)
     browser_history_component()(
         key=f"save_browser_{source}",
         data={"scan": {
@@ -349,7 +349,7 @@ def show_webpage_inspection(page_check: dict | None, assessment: RiskAssessment)
         st.subheader("Redirect trace")
         if redirects:
             if assessment.outside_service:
-                st.warning("A redirect points outside the recognized service’s hostnames.")
+                st.warning("A redirect points outside the expected service hostnames.")
             if any(hop["https_downgraded"] for hop in redirects):
                 st.warning("The server directed this scan from HTTPS to unencrypted HTTP.")
             if any(hop["hostname_changed"] for hop in redirects):
@@ -587,6 +587,8 @@ if page == "URL scanner":
         }[assessment.safety_label]
         if assessment.inspection_warning:
             description = "Review the warning in Webpage inspection."
+        elif scan.get("apps_script_publisher_unverified"):
+            description = "Confirm who published this app before sharing information."
         elif assessment.inspection_status == "Incomplete":
             description = None
         elif recognized_route:
@@ -605,7 +607,8 @@ if page == "URL scanner":
             score_label = "URL-only risk score"
             score_display = f'<div class="pg-score-number">{raw_html(format_model_score(url_only_risk_score(scan)))}</div>'
         else:
-            score_label = "Phishing risk score"
+            score_label = ("URL-only risk score" if scan.get("apps_script_publisher_unverified")
+                           and not assessment.inspection_warning else "Phishing risk score")
             score_display = (
                 f'<div class="pg-score-number">{raw_html(assessment.displayed_score)}</div>'
                 '<div class="pg-score-track">'
@@ -756,7 +759,9 @@ elif page == "QR Code Scanner":
         if assessment.score is None:
             score_column.metric("URL-only risk score", format_model_score(url_only_risk_score(scan)))
         else:
-            score_column.metric("Phishing risk score", assessment.displayed_score)
+            score_label = ("URL-only risk score" if scan.get("apps_script_publisher_unverified")
+                           and not assessment.inspection_warning else "Phishing risk score")
+            score_column.metric(score_label, assessment.displayed_score)
         st.caption(f"Webpage inspection: {assessment.inspection_status}")
         show_site_indicators(scan, assessment)
         show_score_explanation(scan, assessment)
