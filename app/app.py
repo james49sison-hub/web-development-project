@@ -491,9 +491,6 @@ if page == "Home":
         "the page’s HTML for signals such as password forms and reports redirects it observes. "
         "Use the result as one clue when deciding whether to trust a link."
     )
-    st.divider()
-    if bundle := get_model_bundle():
-        show_model_evaluation(bundle)
     st.stop()
 
 history_available = not BROWSER_HISTORY_ENABLED and local_saved_history_available()
@@ -970,3 +967,5 @@ else:
     with st.expander("Why might a legitimate link be flagged?"):
         st.write("The training dataset has limited variety among legitimate links. "
                  "Legitimate links with unfamiliar patterns can be misclassified.")
+    st.divider()
+    show_model_evaluation(bundle)

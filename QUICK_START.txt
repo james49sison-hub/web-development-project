@@ -16,8 +16,8 @@ Open the extracted PhishGuard folder, use a terminal and run:
   python -m pip install -r src/requirements.txt
   python -m streamlit run app/app.py
 
-The app analyzes URL text offline. The score comes from the model, while
-the evaluation page describes its performance on the supplied dataset.
+The app analyzes URL text offline. The score comes from the model.
+Model evaluation under Safety & help reports its test performance.
 Common Gmail and Google Accounts routes receive a low risk score unless
 webpage inspection reports a warning. The original score is in Technical details.
 
