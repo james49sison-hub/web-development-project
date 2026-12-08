@@ -38,6 +38,7 @@ RESULTS_PATH = ROOT / "results" / "model_comparison.csv"
 REPORT_PATH = ROOT / "results" / "training_report.json"
 LOGO_PATH = Path(__file__).with_name("static") / "phishguard-logo.png"
 LOGO_URL = f"app/static/{LOGO_PATH.name}"
+QR_HERO_URL = "app/static/phishguard-qr-hero.webp"
 BROWSER_HISTORY_ENABLED = os.environ.get("VERCEL") == "1"
 PUBLIC_QR_SCANNER_URL = "https://web-development-project-bay.vercel.app/?page=qr"
 WEBSITE_DOMAIN_EXTRACTOR = TLDExtract(suffix_list_urls=(), cache_dir=None, include_psl_private_domains=True)
@@ -175,7 +176,8 @@ def show_model_evaluation(bundle: dict) -> None:
         ).properties(height=104).facet(
             row=alt.Row("Error:N", title=None, sort=["Phishing URLs missed", "Legitimate URLs flagged"])
         )
-        st.altair_chart(chart, use_container_width=True)
+        with st.container(key="model_error_rates"):
+            st.altair_chart(chart, width="stretch")
         st.caption("Misses are measured across actual phishing URLs. False alarms are measured across actual legitimate URLs.")
 
         st.subheader("Confusion matrix")
@@ -418,7 +420,7 @@ if not st.session_state.get("welcome_seen", False) and st.query_params.get("page
     open_page("QR Code Scanner")
 
 if not st.session_state.get("welcome_seen", False):
-    intro, preview = st.columns([1.08, 1], gap="large")
+    intro, preview = st.columns([1, 1.12], gap="large", vertical_alignment="center")
     with intro:
         st.markdown(
             f'''<section class="pg-intro" aria-labelledby="phishguard-welcome">
@@ -435,15 +437,9 @@ if not st.session_state.get("welcome_seen", False):
             st.rerun()
     with preview:
         st.markdown(
-            '''<aside class="pg-intro-preview" aria-label="Example scan">
-                <p class="pg-intro-preview-title">Example scan</p>
-                <div class="pg-intro-address"><code>https://<strong>example.com</strong>/account</code></div>
-                <dl>
-                    <dt>Hostname</dt><dd>example.com</dd>
-                    <dt>Protocol</dt><dd>HTTPS</dd>
-                    <dt>Path</dt><dd>/account</dd>
-                </dl>
-            </aside>''',
+            f'''<figure class="pg-hero-media pg-intro-media">
+                <img src="{QR_HERO_URL}" width="1448" height="1086" alt="A phone camera pointed at a printed QR code">
+            </figure>''',
             unsafe_allow_html=True,
         )
     st.stop()
@@ -459,30 +455,31 @@ with st.sidebar:
 
 if page == "Home":
     st.markdown(
-        '''<section class="pg-hero">
+        f'''<section class="pg-hero">
             <div>
-                <h1>Check a link before<br>you open it.</h1>
+                <h1>Check a link before you <span class="pg-hero-accent">open it.</span></h1>
                 <p>PhishGuard looks for phishing patterns in web addresses and links hidden in QR codes.</p>
             </div>
-            <div class="pg-preview">
-                <p class="pg-preview-label">Example URL breakdown</p>
-                <code>https://<strong>example.com</strong>/account</code>
-                <dl><dt>Hostname</dt><dd>example.com</dd><dt>Protocol</dt><dd>HTTPS</dd><dt>Path</dt><dd>/account</dd></dl>
-            </div>
+            <figure class="pg-hero-media">
+                <img src="{QR_HERO_URL}" width="1448" height="1086" alt="A phone camera pointed at a printed QR code">
+            </figure>
         </section>''',
         unsafe_allow_html=True,
     )
     link, qr, compare = st.columns(3, gap="medium")
-    for column, page_name, action, description in (
-        (link, "URL scanner", "Scan a link", "Paste a web address to see its phishing score and URL signals."),
-        (qr, "QR Code Scanner", "Scan a QR code", "Use your camera or upload an image to check the address inside a QR code."),
-        (compare, "Compare URLs", "Compare two links", "Check the hostnames, paths, and scores side by side."),
+    for column, tool, page_name, action, icon, description in (
+        (link, "link", "URL scanner", "Scan a link", ":material/link:",
+         "Paste a web address to see its phishing score and URL signals."),
+        (qr, "qr", "QR Code Scanner", "Scan a QR code", ":material/qr_code_scanner:",
+         "Use your camera or upload an image to check the address inside it."),
+        (compare, "compare", "Compare URLs", "Compare two links", ":material/compare_arrows:",
+         "Check the hostnames, paths, and scores side by side."),
     ):
-        with column.container(border=True):
+        with column.container(border=True, key=f"home_tool_{tool}", height="stretch"):
             st.markdown(f"### {page_name}")
             st.write(description)
-            st.button(action, type="primary" if page_name == "URL scanner" else "secondary",
-                      on_click=open_page, args=(page_name,))
+            st.button(action, type="primary" if tool == "link" else "secondary", icon=icon,
+                      on_click=open_page, args=(page_name,), width="stretch")
     st.divider()
     st.header("About PhishGuard")
     st.write(
