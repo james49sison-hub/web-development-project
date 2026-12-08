@@ -1,4 +1,4 @@
-"""Train and evaluate PhishGuard against the original UCI dataset.
+"""Train on PhiUSIIL and the optional legitimate URL supplement.
 
 Compare full-address and hostname features on hostname-disjoint partitions.
 Training, validation and test sets group www and apex hostname variants.
@@ -6,14 +6,16 @@ Training, validation and test sets group www and apex hostname variants.
 from __future__ import annotations
 
 import json
+import random
 import re
 from datetime import datetime, timezone
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import urlencode, urlsplit
 
 import joblib
 import pandas as pd
 from sklearn.compose import make_column_transformer
+from sklearn.base import clone
 from sklearn.ensemble import HistGradientBoostingClassifier, RandomForestClassifier
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import (
@@ -31,6 +33,9 @@ DATA_DIR = BASE_DIR / "data"
 MODEL_DIR = BASE_DIR / "models"
 RESULTS_DIR = BASE_DIR / "results"
 SOURCE = "UCI PhiUSIIL Phishing URL Dataset (ID 967)"
+LEGITIMATE_URLS_PATH = DATA_DIR / "LEGITIMATE_URLS.csv"
+LONG_URL_LENGTH = 100
+LONG_URL_WEIGHT = 3.0
 MIN_ORIGINAL_RECORDS = 5001  # Instructions say MORE THAN 5,000.
 ACCOUNT_PATH = re.compile(r"(?:^|[/_.-])(?:log-?in|sign-?in|accounts?|auth|mail|inbox)(?=$|[/_.-])", re.IGNORECASE)
 ACCOUNT_WEIGHT = 3.0
@@ -123,7 +128,75 @@ def load_dataset(csv_path: Path):
         },
     }
     account_paths = usable["URL"].map(lambda url: bool(ACCOUNT_PATH.search(urlsplit(url).path)))
-    return X, y, groups, account_paths, audit
+    return X, y, groups, account_paths, set(usable["URL"]), audit
+
+
+def load_legitimate_examples(original_urls: set[str]) -> pd.DataFrame:
+    """Read sampled public sitemap URLs and derive controlled query variants."""
+    columns = ["URL", "hostname", "features", "source"]
+    if not LEGITIMATE_URLS_PATH.exists():
+        return pd.DataFrame(columns=columns)
+
+    examples = pd.read_csv(LEGITIMATE_URLS_PATH, usecols=["URL", "source_sitemap"])
+    seen = set()
+    records = []
+    rng = random.Random(44)
+    for url, sitemap in examples.dropna().itertuples(index=False, name=None):
+        try:
+            normalized = normalize_url(url)
+            parts = urlsplit(normalized)
+            hostname = (parts.hostname or "").removeprefix("www.")
+            sitemap_host = (urlsplit(sitemap).hostname or "").removeprefix("www.")
+            if (parts.scheme != "https" or not hostname or hostname != sitemap_host
+                    or parts.path in ("", "/") or parts.username or parts.fragment):
+                continue
+            if normalized not in original_urls and normalized not in seen:
+                records.append((normalized, hostname, extract_features(normalized), "sitemap"))
+                seen.add(normalized)
+            if parts.query:
+                continue
+            # Build examples of ordinary navigation parameters. Keep them identified as synthetic.
+            parameters = [
+                ("utm_source", rng.choice(["newsletter", "community", "reference-guide"])),
+                ("utm_medium", rng.choice(["email", "navigation", "social"])),
+                ("utm_campaign", rng.choice(["spring-updates", "monthly-learning-resources", "public-documentation"])),
+                ("locale", rng.choice(["en", "en-us", "en-gb"])),
+                ("layout", rng.choice(["list", "expanded", "reader"])),
+                ("page", str(rng.randrange(1, 30))),
+                ("format", rng.choice(["html", "text", "standard"])),
+                ("section", rng.choice(["guides", "reference", "overview"])),
+            ]
+            variant = parts._replace(query=urlencode(rng.sample(parameters, rng.randrange(2, 9)))).geturl()
+            if variant not in original_urls and variant not in seen:
+                records.append((variant, hostname, extract_features(variant), "synthetic_query"))
+                seen.add(variant)
+        except (TypeError, ValueError):
+            continue
+    return pd.DataFrame(records, columns=columns)
+
+
+def supplement_partitions(examples, original_hosts):
+    """Preserve PhiUSIIL's split and keep each supplemental host in one partition."""
+    host_partition = {host: partition for partition, hosts in enumerate(original_hosts) for host in hosts}
+    new_hosts = sorted(set(examples["hostname"]) - host_partition.keys())
+    random.Random(45).shuffle(new_hosts)
+    for index, host in enumerate(new_hosts):
+        host_partition[host] = (1, 2, 0, 0, 0)[index % 5]
+    return examples["hostname"].map(host_partition)
+
+
+def long_url_results(predictions, features, labels, sources):
+    is_long = features["url_length"].ge(LONG_URL_LENGTH).to_numpy()
+    phishing = labels.eq(0).to_numpy()
+    cohorts = {
+        "legitimate_sitemap_urls": is_long & sources.eq("sitemap").to_numpy(),
+        "synthetic_query_urls": is_long & sources.eq("synthetic_query").to_numpy(),
+        "phishing_urls": is_long & phishing,
+    }
+    return {
+        name: {"total": int(mask.sum()), "flagged": int((predictions[mask] == 0).sum())}
+        for name, mask in cohorts.items()
+    }
 
 
 def choose_domain_disjoint_holdout(X, y, groups, seed):
@@ -141,20 +214,44 @@ def main():
     print("\n🛡️ PHISHGUARD 3.1 — MODEL TRAINING")
     print("Dataset:", csv_path)
     print(f"Extracting {len(FEATURE_NAMES)} URL-only features...")
-    X, y, groups, account_paths, audit = load_dataset(csv_path)
+    X, y, groups, account_paths, original_urls, audit = load_dataset(csv_path)
     development_idx, test_idx = choose_domain_disjoint_holdout(X, y, groups, seed=42)
     fit_idx, validation_idx = choose_domain_disjoint_holdout(
         X.iloc[development_idx], y.iloc[development_idx], groups.iloc[development_idx], seed=43,
     )
     train_idx = development_idx[fit_idx]
     validation_idx = development_idx[validation_idx]
-    X_validation, y_validation = X.iloc[validation_idx], y.iloc[validation_idx]
     partitions = [set(groups.iloc[idx]) for idx in (train_idx, validation_idx, test_idx)]
+    sources = pd.Series("PhiUSIIL", index=X.index)
+    supplement = load_legitimate_examples(original_urls)
+    if not supplement.empty:
+        supplement_split = supplement_partitions(supplement, partitions)
+        supplement_idx = supplement.index.to_numpy() + len(X)
+        train_idx = list(train_idx) + supplement_idx[supplement_split.eq(0)].tolist()
+        validation_idx = list(validation_idx) + supplement_idx[supplement_split.eq(1)].tolist()
+        test_idx = list(test_idx) + supplement_idx[supplement_split.eq(2)].tolist()
+        X = pd.concat([X, pd.DataFrame.from_records(supplement["features"], columns=FEATURE_NAMES)], ignore_index=True)
+        y = pd.concat([y, pd.Series(1, index=supplement.index)], ignore_index=True)
+        groups = pd.concat([groups, supplement["hostname"]], ignore_index=True)
+        supplement_accounts = supplement["URL"].map(lambda url: bool(ACCOUNT_PATH.search(urlsplit(url).path)))
+        account_paths = pd.concat([account_paths, supplement_accounts], ignore_index=True)
+        sources = pd.concat([sources, supplement["source"]], ignore_index=True)
+        audit["legitimate_url_supplement"] = {
+            "csv_filename": LEGITIMATE_URLS_PATH.name,
+            "source": "HTTPS URLs from same-host public sitemaps. Synthetic query variants of the same URLs are tracked separately.",
+            "records_by_split_and_source": {
+                name: {source: int(count) for source, count in supplement.loc[supplement_split.eq(index), "source"].value_counts().items()}
+                for index, name in enumerate(("train", "validation", "test"))
+            },
+            "long_url_cutoff": LONG_URL_LENGTH,
+        }
+        partitions = [set(groups.iloc[idx]) for idx in (train_idx, validation_idx, test_idx)]
     for index, hosts in enumerate(partitions):
         if any(hosts & previous for previous in partitions[:index]):
             raise RuntimeError("Hostname groups overlap between splits.")
     X_train, X_test = X.iloc[train_idx], X.iloc[test_idx]
     y_train, y_test = y.iloc[train_idx], y.iloc[test_idx]
+    X_validation, y_validation = X.iloc[validation_idx], y.iloc[validation_idx]
     train_accounts = account_paths.iloc[train_idx] & y_train.eq(1)
     validation_accounts = account_paths.iloc[validation_idx] & y_validation.eq(1)
     test_accounts = account_paths.iloc[test_idx] & y_test.eq(1)
@@ -168,7 +265,7 @@ def main():
         "test_unique_hosts": int(groups.iloc[test_idx].nunique()),
         "training_timestamp_utc": datetime.now(timezone.utc).isoformat(),
     })
-    print("Records:", audit["usable_distinct_urls"],
+    print("Records:", len(X),
           "| Train:", len(train_idx), "| Test:", len(test_idx))
 
     def original_features():
@@ -181,6 +278,9 @@ def main():
         )
 
     weighted_name = "Gradient Boosting (account-weighted)"
+    long_weighted_name = "Gradient Boosting (long-URL weighted)"
+    regularized_name = "Gradient Boosting (regularized)"
+    baseline_name = "Gradient Boosting (PhiUSIIL only)"
     candidates = {
         "Logistic Regression (original features)": make_pipeline(
             original_features(), StandardScaler(),
@@ -194,7 +294,7 @@ def main():
             ),
         ),
         "Gradient Boosting (expanded features)": gradient_boosting(),
-        "Gradient Boosting (regularized)": HistGradientBoostingClassifier(
+        regularized_name: HistGradientBoostingClassifier(
             max_iter=420, max_leaf_nodes=63, min_samples_leaf=25, l2_regularization=0.5,
             learning_rate=0.08, random_state=42, early_stopping=False,
         ),
@@ -204,19 +304,51 @@ def main():
     }
     if train_accounts.any():
         candidates[weighted_name] = gradient_boosting()
+    if not supplement.empty:
+        candidates[baseline_name] = clone(candidates[regularized_name])
+        candidates[long_weighted_name] = clone(candidates[regularized_name])
+    train_original = sources.iloc[train_idx].eq("PhiUSIIL")
+    validation_sources = sources.iloc[validation_idx]
+    test_sources = sources.iloc[test_idx]
     validation_f1 = {}
     validation_account_flags = {}
+    validation_phishing_recall = {}
+    validation_long_urls = {}
     for name, algorithm in candidates.items():
         print(f"Training: {name} ...", flush=True)
         if name == weighted_name:
             weights = train_accounts.map({True: ACCOUNT_WEIGHT, False: 1.0})
+            algorithm.fit(X_train, y_train, sample_weight=weights)
+        elif name == baseline_name:
+            algorithm.fit(X_train.loc[train_original], y_train.loc[train_original])
+        elif name == long_weighted_name:
+            long_legitimate = ~train_original & X_train["url_length"].ge(LONG_URL_LENGTH)
+            weights = long_legitimate.map({True: LONG_URL_WEIGHT, False: 1.0})
             algorithm.fit(X_train, y_train, sample_weight=weights)
         else:
             algorithm.fit(X_train, y_train)
         predicted = algorithm.predict(X_validation)
         validation_f1[name] = f1_score(y_validation, predicted, average="macro")
         validation_account_flags[name] = int((predicted[validation_accounts.to_numpy()] == 0).sum())
-    winner_name = max(validation_f1, key=validation_f1.get)
+        validation_phishing_recall[name] = float(recall_score(y_validation, predicted, pos_label=0))
+        validation_long_urls[name] = long_url_results(predicted, X_validation, y_validation, validation_sources)
+    selection_pool = list(candidates)
+    selection_criterion = "Highest validation macro F1 before evaluating the separate test set"
+    if baseline_name in candidates:
+        baseline_recall = validation_phishing_recall[baseline_name]
+        baseline_long = validation_long_urls[baseline_name]
+        long_cohorts = ("legitimate_sitemap_urls", "synthetic_query_urls")
+        improved = [
+            name for name in candidates
+            if validation_phishing_recall[name] >= baseline_recall - 0.01
+            and all(validation_long_urls[name][cohort]["flagged"] < baseline_long[cohort]["flagged"]
+                    for cohort in long_cohorts if baseline_long[cohort]["total"])
+            and name != baseline_name
+        ]
+        if improved:
+            selection_pool = improved
+            selection_criterion += " among models that reduced false flags in the available long-URL cohorts and kept phishing recall within one percentage point of the original-data baseline"
+    winner_name = max(selection_pool, key=validation_f1.get)
     winner = candidates[winner_name]
     records = []
     details = {}
@@ -238,6 +370,10 @@ def main():
                 "total": int(test_accounts.sum()),
                 "flagged": int((pred[test_accounts.to_numpy()] == 0).sum()),
             },
+            "long_url_evaluation": long_url_results(pred, X_test, y_test, test_sources),
+            "phiusiil_test_accuracy": float(accuracy_score(
+                y_test.loc[test_sources.eq("PhiUSIIL")], pred[test_sources.eq("PhiUSIIL").to_numpy()],
+            )),
             "classification_report": classification_report(
                 y_test, pred, labels=[0, 1], target_names=["Phishing", "Legitimate"],
                 zero_division=0, output_dict=True,
@@ -248,8 +384,10 @@ def main():
     winner_scores = comparison.set_index("Model").loc[winner_name]
     audit["best_model"] = winner_name
     audit["best_model_macro_f1"] = float(winner_scores["Macro F1"])
-    audit["model_selection_criterion"] = "Highest validation macro F1 before evaluating the separate test set"
+    audit["model_selection_criterion"] = selection_criterion
     audit["validation_macro_f1"] = validation_f1
+    audit["validation_phishing_recall"] = validation_phishing_recall
+    audit["validation_long_url_evaluation"] = validation_long_urls
     audit["account_path_evaluation"] = {
         "definition": "Legitimate URLs with a login, account, auth, mail, or inbox term in the path",
         "candidate_sample_weight": ACCOUNT_WEIGHT if weighted_name in candidates else None,

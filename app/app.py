@@ -98,9 +98,13 @@ def get_model_bundle() -> dict | None:
 
 def show_model_evaluation(bundle: dict) -> None:
     st.header("Model evaluation")
-    st.write("Performance on held-out URLs from the PhiUSIIL dataset.")
     model_name = bundle["model_name"]
     audit = bundle.get("dataset_audit", {})
+    supplement = audit.get("legitimate_url_supplement")
+    if supplement:
+        st.write("Held-out results include PhiUSIIL URLs, public sitemap URLs, and synthetic query variants.")
+    else:
+        st.write("Performance on held-out URLs from the PhiUSIIL dataset.")
     scores=bundle.get("evaluation",{})
     st.markdown(f"**Scanner model** · {model_name}")
     cols=st.columns(3)
@@ -113,10 +117,23 @@ def show_model_evaluation(bundle: dict) -> None:
         for column in scores_df.columns.drop("Model"):
             scores_df[column] = scores_df[column].map("{:.2%}".format)
         st.dataframe(scores_df, hide_index=True, use_container_width=True)
-        st.caption("Model selection uses macro F1 on the validation split. The table reports results on a separate test split with different hostname groups.")
+        st.caption("The table reports results on hostname groups held out from training and model selection.")
     else:
         st.warning("Model comparison file missing. Run scripts/TRAIN_MODEL.bat to regenerate it.")
     report = json.loads(REPORT_PATH.read_text(encoding="utf-8")) if REPORT_PATH.exists() else {}
+    long_urls = report.get("evaluation", {}).get(model_name, {}).get("long_url_evaluation", {})
+    if supplement and long_urls:
+        st.subheader("Results for long URLs")
+        st.caption(f"Counts for URLs with at least {supplement['long_url_cutoff']} characters in the extracted URL features.")
+        cohorts = (
+            ("legitimate_sitemap_urls", "Legitimate sitemap URLs", "Incorrectly flagged"),
+            ("synthetic_query_urls", "Synthetic legitimate query variants", "Incorrectly flagged"),
+            ("phishing_urls", "Phishing URLs", "Correctly flagged"),
+        )
+        st.table(pd.DataFrame([
+            {"Test group": label, "Result": outcome, "Flagged": f"{long_urls[key]['flagged']:,} / {long_urls[key]['total']:,}"}
+            for key, label, outcome in cohorts
+        ]))
     matrices = {
         name: result["confusion_matrix_labels_0_1"]
         for name, result in report.get("evaluation", {}).items()
@@ -192,7 +209,10 @@ def show_model_evaluation(bundle: dict) -> None:
         st.caption("Importance is global; it does not explain an individual prediction and does not establish causality.")
     with st.expander("Dataset audit and model methodology"):
         st.json(audit)
-    st.markdown('<div class="pg-note"><b>Important limitation:</b> All 134,850 legitimate records in the uploaded dataset begin with <code>https://www.</code>. To reduce this shortcut, feature extraction ignores the leading <code>www.</code> in measurements only. The reported benchmark applies to this dataset. Performance on current websites has yet to be measured.</div>',unsafe_allow_html=True)
+    if supplement:
+        st.caption("The original PhiUSIIL legitimate examples are homepages. The supplement adds public pages from a limited set of sites and generated query examples. Results measure performance on these test sets.")
+    else:
+        st.caption("The original PhiUSIIL legitimate examples are homepages. The benchmark measures performance on this dataset.")
 
 
 def open_page(page: str) -> None:

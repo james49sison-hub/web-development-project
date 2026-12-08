@@ -1,50 +1,38 @@
-# PhishGuard 3.1 model evaluation
+# PhishGuard model evaluation
 
-The supplied PhiUSIIL CSV contains 235,795 records. After URL validation,
-duplicate removal and exclusion of conflicting labels, 235,362 distinct
-records remained. Label 0 means phishing and label 1 means legitimate.
-The classifier uses URL text and derives its own features from that text.
+The original PhiUSIIL dataset contains 235,795 rows. After validation and
+deduplication, 235,362 remained. The original legitimate URLs are homepages.
+To train on a wider range of legitimate paths, the supplement adds 4,706
+public sitemap URLs from 26 hostnames and 4,706 synthetic query variants.
+The sitemap source for each sampled URL is recorded in data/LEGITIMATE_URLS.csv.
 
 ## Method
 
-The original Logistic Regression and Random Forest models use the original
-20 URL features. The expanded Gradient Boosting candidate uses 42 features,
-including hostname character patterns, path structure, query structure and
-embedded URLs. Two other Gradient Boosting candidates use regularization
-with the expanded features or hostname features alone. Every candidate used
-the same 151,123 training URLs.
-A separate validation split of 37,291 URLs selected the model by macro F1.
-The final 46,948 test URLs were excluded from training and selection.
-Splits group hostnames after removing a leading www, so www and apex
-variants stay together. Other subdomains may occur across splits.
+The trainer keeps the original PhiUSIIL partitions and assigns each
+supplemental hostname to one partition. A site and its leading-www variant
+stay together. The synthetic URLs stay in the same partition as their source
+pages. Other subdomains may occur across splits.
+
+The same original-data Gradient Boosting model is retrained as a baseline.
+Model selection uses validation macro F1 among candidates that reduced
+long-URL false flags on the available validation cohorts and stayed within
+one percentage point of the baseline phishing recall. The selected Gradient
+Boosting candidate gives additional weight to long supplemental examples.
 
 ## Held-out results
 
-| Model | Accuracy | Macro F1 | Phishing recall | Missed phishing | False alarms |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| Logistic Regression, original features | 96.59% | 96.50% | 94.59% | 1,083 | 517 |
-| Random Forest, original features | 97.24% | 97.17% | 95.29% | 943 | 352 |
-| Gradient Boosting, expanded features | 98.39% | 98.35% | 97.04% | 593 | 165 |
-| Gradient Boosting, regularized | 98.41% | 98.37% | 97.12% | 576 | 172 |
-| Gradient Boosting, hostname features | 82.47% | 81.07% | 64.86% | 7,036 | 1,194 |
+| Measure | Original-data baseline | Selected model |
+| --- | ---: | ---: |
+| Accuracy on the original 46,948 PhiUSIIL URLs | 98.41% | 98.31% |
+| Accuracy on all 48,416 held-out URLs | 95.42% | 96.86% |
+| Phishing recall | 97.12% | 96.85% |
+| Long legitimate sitemap URLs incorrectly flagged | 320 / 320 | 157 / 320 |
+| Long synthetic query variants incorrectly flagged | 692 / 692 | 289 / 692 |
+| Long phishing URLs correctly flagged | 1,234 / 1,234 | 1,219 / 1,234 |
 
-The regularized model had the highest validation macro F1. It caught 19,444
-of 20,020 phishing URLs in the test set, 17 more than expanded Gradient
-Boosting, and flagged seven additional legitimate URLs. The complete audit
-and per-class metrics are in results/training_report.json.
-
-All 134,850 legitimate records in the source begin with https://www. and
-use the root path. The dataset therefore cannot measure false alarms on
-legitimate sign-in and signed-in pages. The trainer evaluates an account-weighted
-candidate only when labeled legitimate account paths are present in training.
-Feature extraction ignores the leading www to reduce this formatting bias.
-The legitimate class still has limited URL variety. These results describe
-the supplied dataset, and performance on current websites has yet to be
-measured. The scan runs offline and the score is an uncalibrated model output.
-
-On these same test groups, the previous model scored 99.52% accuracy while
-treating an empty root path and a single slash as different patterns.
-The updated feature extractor treats them alike for training and prediction.
-Both expanded Gradient Boosting candidates use that updated extractor. For example,
-https://www.facebook.com/ and https://www.facebook.com now receive the same
-score. A slash after a non-root path remains part of the URL features.
+The long-URL cohorts use 100 or more characters as measured by the URL
+feature extractor. The combined benchmark includes synthetic URLs. These
+variants model ordinary query parameters and do not measure live search or
+sign-in pages. The published links cover a limited set of sites. The risk
+score is a screening indicator. The complete audit, model comparison,
+and confusion matrices are in training_report.json and model_comparison.csv.
