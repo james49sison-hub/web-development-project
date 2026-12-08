@@ -238,6 +238,12 @@ def open_page(page: str) -> None:
     st.session_state.current_page = page
 
 
+@st.cache_resource
+def sidebar_navigation_component():
+    script = Path(__file__).with_name("sidebar_navigation.js").read_text(encoding="utf-8")
+    return st.components.v2.component("sidebar_navigation", js=script)
+
+
 def load_example(url: str) -> None:
     st.session_state.input_url = url
     st.session_state.check_page_content = False
@@ -447,7 +453,9 @@ st.markdown(
     f'<div class="pg-logo"><img class="pg-mark" src="{LOGO_URL}" alt="">PhishGuard</div>',
     unsafe_allow_html=True,
 )
-page = st.sidebar.radio("Navigation", PAGES, label_visibility="collapsed", key="current_page", width="stretch")
+with st.sidebar:
+    page = st.radio("Navigation", PAGES, label_visibility="collapsed", key="current_page", width="stretch")
+    sidebar_navigation_component()(key="sidebar_navigation")
 
 if page == "Home":
     st.markdown(

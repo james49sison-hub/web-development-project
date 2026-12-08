@@ -140,6 +140,7 @@
 @media (prefers-reduced-motion: reduce) {
   .pg-intro, .pg-intro-emblem, .pg-intro-preview, .pg-hero, .pg-preview, .pg-result, .pg-score-fill { animation: none; }
   .pg-intro-address::after { display: none; }
+  [data-testid="stSidebar"][data-collapsed] { transition: none; }
   [data-testid="stMain"] button,
   .st-key-current_page [role="radiogroup"] label { transition: none; }
 }
