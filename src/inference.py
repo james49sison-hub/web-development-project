@@ -19,6 +19,8 @@ GOOGLE_SERVICE_HOSTS = {
     "workspace.google.com": "Google Workspace",
 }
 BOOKING_SERVICE_HOSTS = frozenset({"booking.com", "www.booking.com"})
+MSN_SERVICE_HOSTS = frozenset({"msn.com", "www.msn.com"})
+SERVICE_REDIRECT_HOSTS = {"Booking.com": BOOKING_SERVICE_HOSTS, "MSN": MSN_SERVICE_HOSTS}
 KNOWN_ROUTE_MAX_RISK = 0.05
 INSPECTION_WARNING_MIN_RISK = 0.90
 SAFE_SCORE_MAX = 0.05
@@ -55,7 +57,7 @@ def assess_risk(scan: dict) -> RiskAssessment:
     page_check = scan.get("page_check") or {}
     redirects = page_check.get("redirects", [])
     recognized_route = scan.get("recognized_service_route", False)
-    service_hosts = BOOKING_SERVICE_HOSTS if scan.get("recognized_service") == "Booking.com" else GOOGLE_SERVICE_HOSTS
+    service_hosts = SERVICE_REDIRECT_HOSTS.get(scan.get("recognized_service"), GOOGLE_SERVICE_HOSTS)
     outside_service = recognized_route and any(
         urlsplit(hop["destination"]).hostname not in service_hosts for hop in redirects
     )
@@ -132,6 +134,19 @@ def recognized_service_identity(parts: SplitResult) -> tuple[str | None, str | N
         return None, None
     host = parts.hostname or ""
     path = parts.path or "/"
+    if host in MSN_SERVICE_HOSTS:
+        pairs = parse_qsl(parts.query, keep_blank_values=True)
+        params = dict(pairs)
+        homepage = (
+            path in {"/en-ph", "/en-ph/"} and not parts.fragment
+            and len(pairs) == len(params) and params.keys() <= {"ocid", "pc", "cvid", "ei"}
+            and params.get("ocid", "msedgntp") == "msedgntp"
+            and params.get("pc", "ASTS") == "ASTS"
+            and ("cvid" not in params or re.fullmatch(r"[0-9a-fA-F]{32}", params["cvid"]))
+            and ("ei" not in params or re.fullmatch(r"[0-9]{1,5}", params["ei"]))
+        )
+        return "MSN", "Recognized MSN Philippines homepage" if homepage else None
+
     if host in BOOKING_SERVICE_HOSTS:
         pairs = parse_qsl(parts.query, keep_blank_values=True)
         params = dict(pairs)
