@@ -33,7 +33,7 @@ if not exist ".venv\Scripts\python.exe" (
     echo If you previously moved the folder, delete .venv and launch again.
     exit /b 1
 )
-".venv\Scripts\python.exe" -c "import streamlit,pandas,sklearn,joblib,cv2; raise SystemExit(sklearn.__version__ != '1.8.0')" >nul 2>&1
+".venv\Scripts\python.exe" -c "import streamlit,pandas,sklearn,joblib,cv2,tldextract; raise SystemExit(sklearn.__version__ != '1.8.0' or tldextract.__version__ != '5.4.0')" >nul 2>&1
 if errorlevel 1 (
     echo [2/2] Installing required packages - first launch needs internet...
     ".venv\Scripts\python.exe" -m pip install --disable-pip-version-check -r src\requirements.txt

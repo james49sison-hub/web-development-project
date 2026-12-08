@@ -3,3 +3,4 @@ pandas>=2.2,<3
 scikit-learn==1.8.0
 joblib>=1.3,<2
 opencv-python-headless>=4.8,<5
+tldextract==5.4.0

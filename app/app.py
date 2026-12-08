@@ -15,6 +15,7 @@ import altair as alt
 import joblib
 import pandas as pd
 import streamlit as st
+from tldextract import TLDExtract
 
 ROOT = Path(__file__).resolve().parents[1]
 # Streamlit adds the app directory to the import path. The src package is its sibling.
@@ -37,6 +38,7 @@ REPORT_PATH = ROOT / "results" / "training_report.json"
 LOGO_PATH = Path(__file__).with_name("static") / "phishguard-logo.png"
 LOGO_URL = f"app/static/{LOGO_PATH.name}"
 BROWSER_HISTORY_ENABLED = os.environ.get("VERCEL") == "1"
+WEBSITE_DOMAIN_EXTRACTOR = TLDExtract(suffix_list_urls=(), cache_dir=None, include_psl_private_domains=True)
 PAGES = ("Home", "URL scanner", "QR Code Scanner", "Compare URLs", "Saved scans", "Safety & help")
 EXAMPLE_URL = "https://example.com/account"
 SCAN_EXAMPLES = {
@@ -830,10 +832,17 @@ elif page == "Compare URLs":
 
     if comparison := st.session_state.get("url_comparison"):
         first_scan, second_scan = comparison.values()
+        domains = {
+            label: WEBSITE_DOMAIN_EXTRACTOR(scan["hostname"].encode("idna").decode("ascii"))
+            for label, scan in comparison.items()
+        }
+        first_domain, second_domain = (domain.top_domain_under_public_suffix for domain in domains.values())
         if first_scan["normalized_url"] == second_scan["normalized_url"]:
             st.info("Both inputs give the scanner the same address.")
         elif first_scan["hostname"] == second_scan["hostname"]:
             st.info("Both URLs use the same hostname.")
+        elif first_domain and first_domain == second_domain:
+            st.info("The hostnames differ and belong to the same website domain.")
         else:
             st.info("The two URLs specify different hostnames.")
 
@@ -857,6 +866,8 @@ elif page == "Compare URLs":
             assessment = assess_risk(scan)
             assessments[label] = assessment
             parts = parsed[label]
+            domain = domains[label]
+            website_domain = domain.top_domain_under_public_suffix
             protocol = scan["scheme"] + (" (assumed)" if scan["protocol_assumed"] else "")
             if parts.port is not None:
                 protocol += f" on port {parts.port}"
@@ -871,6 +882,8 @@ elif page == "Compare URLs":
                 "URL-only phishing risk score": assessment.displayed_score,
                 "URL signals": "\n".join(scan["observations"]) or "None identified",
                 "Hostname": scan["hostname"],
+                "Belongs to (website domain)": website_domain or "No public website domain identified",
+                "Subdomain": (domain.subdomain or "None") if website_domain else "—",
                 "Protocol": protocol,
                 "Path": scan["path"],
                 "URL length": f"{len(scan['normalized_url']):,} characters",
