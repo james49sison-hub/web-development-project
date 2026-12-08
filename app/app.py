@@ -447,7 +447,7 @@ st.markdown(
     f'<div class="pg-logo"><img class="pg-mark" src="{LOGO_URL}" alt="">PhishGuard</div>',
     unsafe_allow_html=True,
 )
-page = st.sidebar.radio("Navigation", PAGES, label_visibility="collapsed", key="current_page")
+page = st.sidebar.radio("Navigation", PAGES, label_visibility="collapsed", key="current_page", width="stretch")
 
 if page == "Home":
     st.markdown(

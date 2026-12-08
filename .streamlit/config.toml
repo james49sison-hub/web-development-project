@@ -8,8 +8,14 @@ enableStaticServing = true
 
 [theme]
 base = "light"
-primaryColor = "#08776a"
-backgroundColor = "#f4f7fb"
-secondaryBackgroundColor = "#e8eef5"
-textColor = "#12233a"
+primaryColor = "#08766c"
+backgroundColor = "#edf7f6"
+secondaryBackgroundColor = "#e4efef"
+textColor = "#10243b"
 font = "sans serif"
+
+[theme.sidebar]
+primaryColor = "#6cf0ce"
+backgroundColor = "#0b1d32"
+secondaryBackgroundColor = "#1d3d50"
+textColor = "#d5eaef"
