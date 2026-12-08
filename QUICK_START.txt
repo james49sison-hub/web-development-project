@@ -33,9 +33,11 @@ It also reports adult ratings and possible 18+ age prompts found in the HTML.
 The content panel reports password-form signals separately from the URL
 score. It checks static HTML.
 
-Use QR Code Scanner to upload a PNG or JPEG of one QR code. PhishGuard
-identifies the content type. For HTTP or HTTPS links, it also shows the
-hostname, URL signals, and phishing score without opening the link.
+On your phone, select Phone camera in the online QR Code Scanner, allow
+camera access, and tap Take Photo to scan a code. Use Switch camera to
+select the rear camera. Upload image also accepts PNG or JPEG files.
+PhishGuard identifies the content type. For HTTP or HTTPS links, it shows
+the hostname, URL signals, and phishing score without opening the link.
 Enable Check webpage content before scanning a QR code to inspect the decoded
 website. The result includes Webpage inspection and Technical details tabs.
 Scan the ready-made code under Open PhishGuard on your phone to open the online

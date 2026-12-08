@@ -467,7 +467,7 @@ if page == "Home":
     link, qr, compare = st.columns(3, gap="medium")
     for column, page_name, action, description in (
         (link, "URL scanner", "Scan a link", "Paste a web address to see its phishing score and URL signals."),
-        (qr, "QR Code Scanner", "Scan a QR code", "Upload a QR code image to see and check the address inside it."),
+        (qr, "QR Code Scanner", "Scan a QR code", "Use your camera or upload an image to check the address inside a QR code."),
         (compare, "Compare URLs", "Compare two links", "Check the hostnames, paths, and scores side by side."),
     ):
         with column.container(border=True):
@@ -699,25 +699,25 @@ if page == "URL scanner":
 
 elif page == "QR Code Scanner":
     section("QR Code Scanner", "Identify what a QR code contains and check web links with optional webpage inspection.")
-    with st.expander("Open PhishGuard on your phone", expanded=True):
-        st.write("Scan this code with your phone’s camera to open the online QR scanner over mobile data or Wi-Fi.")
-        try:
-            from src.qr_scan import make_link_qr
-
-            st.image(make_link_qr(PUBLIC_QR_SCANNER_URL), width=240)
-        except ImportError:
-            st.error("QR scanning dependencies are missing. Run START_PHISHGUARD.bat to install them.")
-        except ValueError as error:
-            st.warning(str(error))
-        st.link_button("Open online QR scanner", PUBLIC_QR_SCANNER_URL)
-
-    with st.form("qr_scan"):
-        qr_image = st.file_uploader("Upload a PNG or JPEG image (up to 50 MB)", type=["png", "jpg", "jpeg"])
+    qr_input = st.radio("Scan with", ("Phone camera", "Upload image"), index=1, horizontal=True, key="qr_input_mode")
+    if qr_input == "Phone camera":
+        st.caption("Allow camera access, point at the QR code, then tap **Take Photo**. Use **Switch camera** for the rear camera.")
         qr_check_content = st.checkbox(
-            "Check webpage content", key="qr_check_content",
-            help="Sends a request to the decoded website after you select Scan QR code. Only applies to HTTP and HTTPS links.",
+            "Check webpage content", key="qr_camera_check_content",
+            help="When selected before taking the photo, PhishGuard requests the decoded website’s HTML for inspection.",
         )
-        qr_submitted = st.form_submit_button("Scan QR code", type="primary")
+        qr_image = st.camera_input("Take a photo of the QR code", key="qr_camera", resolution="720p", width=520)
+        qr_submitted = qr_image is not None and qr_image.file_id != st.session_state.get("last_qr_camera_file")
+        if qr_submitted:
+            st.session_state.last_qr_camera_file = qr_image.file_id
+    else:
+        with st.form("qr_scan"):
+            qr_image = st.file_uploader("Upload a PNG or JPEG image (up to 50 MB)", type=["png", "jpg", "jpeg"])
+            qr_check_content = st.checkbox(
+                "Check webpage content", key="qr_check_content",
+                help="Sends a request to the decoded website after you select Scan QR code. Only applies to HTTP and HTTPS links.",
+            )
+            qr_submitted = st.form_submit_button("Scan QR code", type="primary")
 
     if qr_submitted:
         st.session_state.qr_result = None
@@ -810,6 +810,18 @@ elif page == "QR Code Scanner":
         show_scan_save_status(scan, "QR", history_available)
         if qr_submitted and BROWSER_HISTORY_ENABLED:
             save_scan_in_browser(scan, "QR")
+
+    with st.expander("Open PhishGuard on your phone"):
+        st.write("Scan this code with your phone’s camera to open the online QR scanner over mobile data or Wi-Fi.")
+        try:
+            from src.qr_scan import make_link_qr
+
+            st.image(make_link_qr(PUBLIC_QR_SCANNER_URL), width=240)
+        except ImportError:
+            st.error("QR scanning dependencies are missing. Run START_PHISHGUARD.bat to install them.")
+        except ValueError as error:
+            st.warning(str(error))
+        st.link_button("Open online QR scanner", PUBLIC_QR_SCANNER_URL)
 
 elif page == "Compare URLs":
     section("Compare URLs", "Compare two web addresses without visiting either website.")
