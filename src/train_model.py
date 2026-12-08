@@ -27,7 +27,10 @@ from sklearn.model_selection import GroupShuffleSplit
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
-from src.url_features import BASE_FEATURE_NAMES, FEATURE_NAMES, FEATURE_VERSION, extract_features, normalize_url
+from src.url_features import (
+    BASE_FEATURE_NAMES, FEATURE_NAMES, FEATURE_VERSION, LEGACY_FEATURE_NAMES, LEGACY_FEATURE_VERSION,
+    extract_features, normalize_url,
+)
 
 BASE_DIR = Path(__file__).resolve().parents[1]
 DATA_DIR = BASE_DIR / "data"
@@ -36,6 +39,7 @@ RESULTS_DIR = BASE_DIR / "results"
 SOURCE = "UCI PhiUSIIL Phishing URL Dataset (ID 967)"
 LEGITIMATE_URLS_PATH = DATA_DIR / "LEGITIMATE_URLS.csv"
 LEGITIMATE_QUERY_URLS_PATH = DATA_DIR / "LEGITIMATE_QUERY_URLS.csv"
+LEGITIMATE_HELP_URLS_PATH = DATA_DIR / "LEGITIMATE_HELP_URLS.csv"
 LONG_URL_LENGTH = 100
 LONG_URL_WEIGHT = 3.0
 MIN_ORIGINAL_RECORDS = 5001  # Instructions say MORE THAN 5,000.
@@ -187,22 +191,23 @@ def supplement_partitions(examples, original_hosts):
     return examples["hostname"].map(host_partition)
 
 
-def public_navigation_examples(seen_urls: set[str]) -> pd.DataFrame:
+def public_examples(csv_path: Path, seen_urls: set[str], source: str) -> pd.DataFrame:
     columns = ["URL", "hostname", "features", "source"]
     records = []
-    if LEGITIMATE_QUERY_URLS_PATH.exists():
-        pages = pd.read_csv(LEGITIMATE_QUERY_URLS_PATH, usecols=["URL", "source_page"])
-        for url, source in pages[["URL", "source_page"]].dropna().itertuples(index=False, name=None):
+    if csv_path.exists():
+        pages = pd.read_csv(csv_path, usecols=["URL", "source_page"])
+        for url, source_page in pages[["URL", "source_page"]].dropna().itertuples(index=False, name=None):
             try:
                 normalized = normalize_url(url)
                 parts = urlsplit(normalized)
                 hostname = (parts.hostname or "").removeprefix("www.")
-                source_parts = urlsplit(source)
+                source_parts = urlsplit(source_page)
                 if (parts.scheme == source_parts.scheme == "https" and hostname
                         and hostname == (source_parts.hostname or "").removeprefix("www.")
                         and parts.username is None and parts.password is None and not parts.fragment
-                        and (parts.query or parts.path == "/index.html") and normalized not in seen_urls):
-                    records.append((normalized, hostname, extract_features(normalized), "public_navigation"))
+                        and (parts.query or parts.path == "/index.html" or (source == "public_help" and parts.path not in ("", "/")))
+                        and normalized not in seen_urls):
+                    records.append((normalized, hostname, extract_features(normalized), source))
                     seen_urls.add(normalized)
             except (TypeError, ValueError):
                 continue
@@ -256,7 +261,32 @@ def homepage_query_examples(urls: pd.Series, labels: pd.Series, partition_ids, n
     return navigation_queries(examples)
 
 
+def help_query_examples(examples, partitions, seen_urls):
+    topics = (
+        "recover an account after changing phones and reset a forgotten password",
+        "update two factor authentication and verify a new security key",
+        "find the account recovery options and unlock a suspended profile",
+        "password reset instructions and account recovery verification codes",
+        "review security settings and confirm an account email address",
+        "change an account password and turn on login alerts",
+    )
+    rng = random.Random(432)
+    rows = []
+    for (url, hostname), partition in zip(examples[["URL", "hostname"]].itertuples(index=False, name=None), partitions):
+        parts = urlsplit(url)
+        if parts.query:
+            continue
+        for topic in rng.sample(topics, 2):
+            query = urlencode({rng.choice(("q", "query", "keywords")): topic})
+            variant = parts._replace(query=query).geturl()
+            if variant not in seen_urls:
+                rows.append((variant, hostname, extract_features(variant), "synthetic_help_query", partition))
+                seen_urls.add(variant)
+    return pd.DataFrame(rows, columns=["URL", "hostname", "features", "source", "partition"])
+
+
 def long_url_results(predictions, features, labels, sources):
+    """Count model flags for long URLs and for help URLs of any length."""
     is_long = features["url_length"].ge(LONG_URL_LENGTH).to_numpy()
     phishing = labels.eq(0).to_numpy()
     cohorts = {
@@ -265,6 +295,8 @@ def long_url_results(predictions, features, labels, sources):
         "public_navigation_urls": is_long & sources.eq("public_navigation").to_numpy(),
         "synthetic_home_query_urls": is_long & sources.eq("synthetic_home_query").to_numpy(),
         "synthetic_alias_query_urls": is_long & sources.eq("synthetic_alias_query").to_numpy(),
+        "public_help_urls": sources.eq("public_help").to_numpy(),
+        "synthetic_help_query_urls": sources.eq("synthetic_help_query").to_numpy(),
         "phishing_urls": is_long & phishing,
     }
     return {
@@ -285,7 +317,7 @@ def main(reference_path: Path | None = None):
     csv_path = find_csv()
     MODEL_DIR.mkdir(parents=True, exist_ok=True)
     RESULTS_DIR.mkdir(parents=True, exist_ok=True)
-    print("\n🛡️ PHISHGUARD 3.1 — MODEL TRAINING")
+    print("\n🛡️ PHISHGUARD — MODEL TRAINING")
     print("Dataset:", csv_path)
     print(f"Extracting {len(FEATURE_NAMES)} URL-only features...")
     X, y, groups, account_paths, urls, audit = load_dataset(csv_path)
@@ -300,7 +332,8 @@ def main(reference_path: Path | None = None):
     original_urls = set(urls)
     supplement = load_legitimate_examples(original_urls)
     supplement_split = supplement_partitions(supplement, partitions)
-    navigation = public_navigation_examples(original_urls | set(supplement["URL"]))
+    seen_urls = original_urls | set(supplement["URL"])
+    navigation = public_examples(LEGITIMATE_QUERY_URLS_PATH, seen_urls, "public_navigation")
     known_hosts = [hosts | set(supplement.loc[supplement_split.eq(i), "hostname"]) for i, hosts in enumerate(partitions)]
     navigation_split = supplement_partitions(navigation, known_hosts)
     if not navigation.empty:
@@ -310,6 +343,15 @@ def main(reference_path: Path | None = None):
         homepage_split = homepage_queries.pop("partition")
         supplement = pd.concat([supplement, navigation, homepage_queries], ignore_index=True)
         supplement_split = pd.concat([supplement_split, navigation_split, homepage_split], ignore_index=True)
+    seen_urls.update(supplement["URL"])
+    help_pages = public_examples(LEGITIMATE_HELP_URLS_PATH, seen_urls, "public_help")
+    if not help_pages.empty:
+        assigned_hosts = [hosts | set(supplement.loc[supplement_split.eq(i), "hostname"]) for i, hosts in enumerate(partitions)]
+        help_split = supplement_partitions(help_pages, assigned_hosts)
+        help_queries = help_query_examples(help_pages, help_split, seen_urls)
+        help_query_split = help_queries.pop("partition")
+        supplement = pd.concat([supplement, help_pages, help_queries], ignore_index=True)
+        supplement_split = pd.concat([supplement_split, help_split, help_query_split], ignore_index=True)
     if not supplement.empty:
         supplement_idx = supplement.index.to_numpy() + len(X)
         train_idx = list(train_idx) + supplement_idx[supplement_split.eq(0)].tolist()
@@ -332,6 +374,8 @@ def main(reference_path: Path | None = None):
         }
         if not navigation.empty:
             audit["legitimate_url_supplement"]["navigation_csv_filename"] = LEGITIMATE_QUERY_URLS_PATH.name
+        if not help_pages.empty:
+            audit["legitimate_url_supplement"]["help_csv_filename"] = LEGITIMATE_HELP_URLS_PATH.name
         partitions = [set(groups.iloc[idx]) for idx in (train_idx, validation_idx, test_idx)]
     for index, hosts in enumerate(partitions):
         if any(hosts & previous for previous in partitions[:index]):
@@ -374,6 +418,7 @@ def main(reference_path: Path | None = None):
         "Gradient Boosting (higher phishing recall)": (4.0, 10.0),
         "Gradient Boosting (higher navigation weight)": (8.0, 10.0),
     }
+    help_weights = {"Gradient Boosting (help and search context)": 6.0, "Gradient Boosting (higher help weight)": 12.0}
     candidates = {
         "Logistic Regression (original features)": make_pipeline(
             original_features(), StandardScaler(),
@@ -402,9 +447,14 @@ def main(reference_path: Path | None = None):
         candidates[long_weighted_name] = clone(candidates[regularized_name])
     if not navigation.empty:
         candidates.update({name: clone(candidates[regularized_name]) for name in navigation_weights})
+    if not help_pages.empty:
+        candidates.update({name: clone(candidates[regularized_name]) for name in help_weights})
+    reference_features = FEATURE_NAMES
     if reference_path is not None:
         reference = joblib.load(reference_path)
-        if reference["feature_version"] != FEATURE_VERSION or reference["feature_names"] != FEATURE_NAMES:
+        reference_schemas = {FEATURE_VERSION: FEATURE_NAMES, LEGACY_FEATURE_VERSION: LEGACY_FEATURE_NAMES}
+        reference_features = reference_schemas.get(reference["feature_version"])
+        if reference_features is None or reference["feature_names"] != reference_features:
             raise ValueError("Reference model and URL features are incompatible.")
         candidates[reference_name] = reference["model"]
     train_original = sources.iloc[train_idx].eq("PhiUSIIL")
@@ -414,6 +464,7 @@ def main(reference_path: Path | None = None):
     validation_account_flags = {}
     validation_phishing_recall = {}
     validation_long_urls = {}
+    prediction_features = {baseline_name: LEGACY_FEATURE_NAMES, reference_name: reference_features}
     for name, algorithm in candidates.items():
         print(f"Training: {name} ...", flush=True)
         if name == reference_name:
@@ -422,33 +473,36 @@ def main(reference_path: Path | None = None):
             weights = train_accounts.map({True: ACCOUNT_WEIGHT, False: 1.0})
             algorithm.fit(X_train, y_train, sample_weight=weights)
         elif name == baseline_name:
-            algorithm.fit(X_train.loc[train_original], y_train.loc[train_original])
+            algorithm.fit(X_train.loc[train_original, LEGACY_FEATURE_NAMES], y_train.loc[train_original])
         elif name == long_weighted_name:
             long_legitimate = ~train_original & X_train["url_length"].ge(LONG_URL_LENGTH)
             weights = long_legitimate.map({True: LONG_URL_WEIGHT, False: 1.0})
             algorithm.fit(X_train, y_train, sample_weight=weights)
-        elif name in navigation_weights:
+        elif name in navigation_weights or name in help_weights:
             train_sources = sources.iloc[train_idx]
             is_long = X_train["url_length"].ge(LONG_URL_LENGTH)
-            navigation_weight, phishing_weight = navigation_weights[name]
+            navigation_weight, phishing_weight = navigation_weights.get(name, (4.0, 10.0))
             weights = pd.Series(1.0, index=X_train.index)
             weights.loc[~train_original & is_long] = LONG_URL_WEIGHT
             weights.loc[train_sources.isin(["public_navigation", "synthetic_home_query", "synthetic_alias_query"])] = navigation_weight
+            if name in help_weights:
+                weights.loc[train_sources.isin(["public_help", "synthetic_help_query"])] = help_weights[name]
             weights.loc[y_train.eq(0) & is_long] = phishing_weight
             algorithm.fit(X_train, y_train, sample_weight=weights)
         else:
             algorithm.fit(X_train, y_train)
-        predicted = algorithm.predict(X_validation)
+        predicted = algorithm.predict(X_validation.loc[:, prediction_features.get(name, FEATURE_NAMES)])
         validation_f1[name] = f1_score(y_validation, predicted, average="macro")
         validation_account_flags[name] = int((predicted[validation_accounts.to_numpy()] == 0).sum())
         validation_phishing_recall[name] = float(recall_score(y_validation, predicted, pos_label=0))
         validation_long_urls[name] = long_url_results(predicted, X_validation, y_validation, validation_sources)
-    selection_pool = [name for name in candidates if name != reference_name]
+    selection_pool = [name for name in candidates if name not in {reference_name, baseline_name}]
     selection_criterion = "Highest validation macro F1 before evaluating the separate test set"
     if baseline_name in candidates:
         recall_reference = reference_name if reference_name in candidates else baseline_name
         baseline_recall = validation_phishing_recall[recall_reference]
         baseline_long = validation_long_urls[baseline_name]
+        reference_long = validation_long_urls[recall_reference]
         long_cohorts = ("legitimate_sitemap_urls", "synthetic_query_urls", "synthetic_home_query_urls")
         phishing_cohort = validation_long_urls[recall_reference]["phishing_urls"]
         minimum_long_phishing = phishing_cohort["flagged"] - phishing_cohort["total"] * 0.01
@@ -458,17 +512,18 @@ def main(reference_path: Path | None = None):
             and validation_long_urls[name]["phishing_urls"]["flagged"] >= minimum_long_phishing
             and all(validation_long_urls[name][cohort]["flagged"] < baseline_long[cohort]["flagged"]
                     for cohort in long_cohorts if baseline_long[cohort]["total"])
-            and name != baseline_name
+            and all(validation_long_urls[name][cohort]["flagged"] <= reference_long[cohort]["flagged"]
+                    for cohort in ("public_help_urls", "synthetic_help_query_urls"))
         ]
         if improved:
             selection_pool = improved
-            selection_criterion += " among models that reduced long-URL false flags and kept overall and long-URL phishing recall within one percentage point of the reference on validation"
+            selection_criterion += " among models that reduced long-URL false flags, did not increase help URL false flags, and kept overall and long-URL phishing recall within one percentage point of the reference on validation"
     winner_name = max(selection_pool, key=validation_f1.get)
     winner = candidates[winner_name]
     records = []
     details = {}
     for name, algorithm in candidates.items():
-        pred = algorithm.predict(X_test)
+        pred = algorithm.predict(X_test.loc[:, prediction_features.get(name, FEATURE_NAMES)])
         scores = {
             "Model": name,
             "Accuracy": float(accuracy_score(y_test, pred)),

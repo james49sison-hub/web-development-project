@@ -254,6 +254,8 @@ def explain_risk_score(scan: dict, assessment: RiskAssessment) -> list[str]:
         f"({int(features['path_depth'])} segments), and query parameters "
         f"({int(features['query_pair_count'])} pairs)."
     ]
+    if features.get("search_text_account_word_count"):
+        explanation.append("A search parameter includes account or security terms. The model measures search text separately from the hostname and path.")
     if assessment.inspection_warning:
         explanation.append(
             f"A webpage or redirect warning sets a minimum displayed score of "

@@ -137,6 +137,17 @@ def show_model_evaluation(bundle: dict) -> None:
             {"Test group": label, "Result": outcome, "Flagged": f"{long_urls[key]['flagged']:,} / {long_urls[key]['total']:,}"}
             for key, label, outcome in cohorts if key in long_urls and long_urls[key]["total"]
         ]))
+        help_cohorts = (
+            ("public_help_urls", "Public help URLs"),
+            ("synthetic_help_query_urls", "Synthetic help query variants"),
+        )
+        help_results = [
+            {"Test group": label, "Incorrectly flagged": f"{long_urls[key]['flagged']:,} / {long_urls[key]['total']:,}"}
+            for key, label in help_cohorts if key in long_urls and long_urls[key]["total"]
+        ]
+        if help_results:
+            st.subheader("Results for help URLs")
+            st.table(pd.DataFrame(help_results))
     matrices = {
         name: result["confusion_matrix_labels_0_1"]
         for name, result in report.get("evaluation", {}).items()

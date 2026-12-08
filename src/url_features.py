@@ -9,9 +9,10 @@ from collections import Counter
 import ipaddress
 import math
 import re
-from urllib.parse import urlsplit, urlunsplit
+from urllib.parse import parse_qsl, unquote, urlsplit, urlunsplit
 
-FEATURE_VERSION = "3.1.0"
+FEATURE_VERSION = "3.2.0"
+LEGACY_FEATURE_VERSION = "3.1.0"
 SUSPICIOUS_WORDS = (
     "login", "verify", "update", "secure", "account",
     "banking", "signin", "password", "confirm", "wallet",
@@ -26,7 +27,7 @@ BASE_FEATURE_NAMES = [
 ]
 
 
-FEATURE_NAMES = BASE_FEATURE_NAMES + [
+LEGACY_FEATURE_NAMES = BASE_FEATURE_NAMES + [
     "has_path", "path_depth", "path_max_segment_length", "path_extension",
     "path_digit_ratio", "path_percent_count", "query_pair_count",
     "hostname_digit_ratio", "hostname_entropy", "hostname_hyphens",
@@ -34,6 +35,20 @@ FEATURE_NAMES = BASE_FEATURE_NAMES + [
     "suffix_length", "suffix_com", "suffix_org", "suffix_net", "suffix_other",
     "uses_userinfo", "has_fragment", "longest_hex_run", "path_has_nested_url",
 ]
+
+FEATURE_NAMES = LEGACY_FEATURE_NAMES + [
+    "hostname_account_word_count", "path_account_word_count", "query_key_account_word_count",
+    "search_text_account_word_count", "search_text_word_count", "help_or_search_path",
+    "decoded_query_has_link",
+]
+
+ACCOUNT_TERMS = frozenset((*SUSPICIOUS_WORDS, "accounts", "passwords", "reset", "recovery", "verification"))
+SEARCH_FIELDS = frozenset({"q", "query", "keywords", "search", "search_query", "searchterm", "text"})
+HELP_PATH_TERMS = frozenset({"help", "support", "search", "docs", "documentation", "faq", "answer"})
+
+
+def words_in(text: str) -> list[str]:
+    return re.findall(r"[a-z]+", text.lower())
 
 
 def normalize_url(raw_url: str) -> str:
@@ -188,6 +203,19 @@ def extract_features(raw_url: str) -> dict[str, float]:
         "longest_hex_run": max(map(len, re.findall(r"[a-f0-9]{4,}", tail)), default=0),
         "path_has_nested_url": int("://" in tail or "%3a%2f%2f" in tail),
     })
+    path_words = set(words_in(unquote(parts.path)))
+    query_pairs = parse_qsl(parts.query, keep_blank_values=True)
+    query_keys = {word for key, _ in query_pairs for word in words_in(key)}
+    search_words = [word for key, value in query_pairs if key.lower() in SEARCH_FIELDS for word in words_in(value)]
+    values.update({
+        "hostname_account_word_count": len(ACCOUNT_TERMS.intersection(words_in(hostname))),
+        "path_account_word_count": len(ACCOUNT_TERMS & path_words),
+        "query_key_account_word_count": len(ACCOUNT_TERMS & query_keys),
+        "search_text_account_word_count": len(ACCOUNT_TERMS.intersection(search_words)),
+        "search_text_word_count": len(search_words),
+        "help_or_search_path": int(bool(path_words & HELP_PATH_TERMS)),
+        "decoded_query_has_link": int(any("://" in value or value.lstrip().startswith("//") for _, value in query_pairs)),
+    })
     return {name: values[name] for name in FEATURE_NAMES}
 
 
@@ -203,7 +231,9 @@ def explain_url_signals(raw_url: str) -> list[str]:
         signals.append("Contains an encoded (xn--) internationalized domain label.")
     if f["subdomain_count"] >= 3:
         signals.append("Has multiple subdomain levels.")
-    if f["suspicious_word_count"]:
+    if f["hostname_account_word_count"] or f["path_account_word_count"] or f["query_key_account_word_count"]:
+        signals.append("Has account or verification terms in the hostname, path, or parameter name.")
+    elif f["suspicious_word_count"] and not f["search_text_account_word_count"]:
         signals.append("Includes account or verification-related words.")
     if f["url_length"] >= 100:
         signals.append("Has a long URL (100+ characters).")

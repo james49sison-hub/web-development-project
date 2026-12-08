@@ -8,7 +8,7 @@ Model extraction yields 235,362 distinct valid normalized URL records.
 0 = phishing (100,945 original), 1 = legitimate (134,850 original).
 
 The CSV has 56 columns; the working app uses the URL and label fields
-and derives its own 42 URL-text features to classify newly entered URLs.
+and derives its own URL-text features to classify newly entered URLs.
 
 OPTIONAL LEGITIMATE URL SUPPLEMENT:
 LEGITIMATE_URLS.csv contains public HTTPS pages selected from the same-site
@@ -30,3 +30,9 @@ query variants from labeled PhiUSIIL homepages and verified homepage aliases. Th
 language, and tracking parameter layouts. These generated examples are
 measured separately from public sitemap and navigation URLs. The Booking.com
 and Google Translate examples provided for review are not explicit training rows.
+
+LEGITIMATE_HELP_URLS.csv contains public help documentation and same-host
+links published by official support sites. The source document for each URL
+is recorded in source_page. Help pages and their synthetic search variants
+stay in the same hostname split and are evaluated as separate groups. The
+Google Account Help search URL provided for review is excluded from training.
