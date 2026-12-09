@@ -21,11 +21,13 @@ GOOGLE_SERVICE_HOSTS = {
 BOOKING_SERVICE_HOSTS = frozenset({"booking.com", "www.booking.com"})
 MSN_SERVICE_HOSTS = frozenset({"msn.com", "www.msn.com"})
 CHATGPT_SERVICE_HOSTS = frozenset({"chatgpt.com"})
+SCIKIT_LEARN_DOC_HOSTS = frozenset({"scikit-learn.org"})
 APPS_SCRIPT_HOSTS = frozenset({"script.google.com", "script.googleusercontent.com", "accounts.google.com"})
 SERVICE_REDIRECT_HOSTS = {
     "Booking.com": BOOKING_SERVICE_HOSTS,
     "MSN": MSN_SERVICE_HOSTS,
     "ChatGPT": CHATGPT_SERVICE_HOSTS,
+    "scikit-learn documentation": SCIKIT_LEARN_DOC_HOSTS,
 }
 KNOWN_ROUTE_MAX_RISK = 0.05
 INSPECTION_WARNING_MIN_RISK = 0.90
@@ -148,6 +150,20 @@ def recognized_service_identity(parts: SplitResult) -> tuple[str | None, str | N
         return None, None
     host = parts.hostname or ""
     path = parts.path or "/"
+    if host in SCIKIT_LEARN_DOC_HOSTS:
+        reference = re.fullmatch(
+            r"/(?:stable|[0-9]+\.[0-9]+(?:\.[0-9]+)?)/modules/generated/"
+            r"(sklearn(?:\.[A-Za-z_][A-Za-z0-9_]*)+)\.html",
+            path,
+        )
+        recognized = (
+            reference is not None and not parts.query
+            and (not parts.fragment or re.fullmatch(
+                re.escape(reference[1]) + r"(?:\.[A-Za-z_][A-Za-z0-9_]*)?", parts.fragment
+            ))
+        )
+        return "scikit-learn documentation", "Recognized scikit-learn API reference" if recognized else None
+
     if host in CHATGPT_SERVICE_HOSTS:
         conversation = (
             not parts.query and not parts.fragment

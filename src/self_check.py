@@ -3,7 +3,7 @@ import json
 from pathlib import Path
 import joblib
 import pandas as pd
-from src.inference import analyze_url, format_model_score
+from src.inference import analyze_url, assess_risk, format_model_score
 from src.url_features import FEATURE_NAMES, FEATURE_VERSION, extract_features, normalize_url
 
 root = Path(__file__).resolve().parents[1]
@@ -27,6 +27,13 @@ for domain in ("www.facebook.com", "www.google.com"):
 assert extract_features("https://example.com/account") != extract_features("https://example.com/account/")
 assert format_model_score(0.9999955999882321) == ">99.9%"
 assert format_model_score(0.0000044000117679) == "<0.1%"
+reference = (
+    "https://scikit-learn.org/stable/modules/generated/sklearn.ensemble.HistGradientBoostingClassifier.html"
+    "#sklearn.ensemble.HistGradientBoostingClassifier"
+)
+documentation = analyze_url(model, reference)
+assert documentation["recognized_service_route"]
+assert assess_risk(documentation).safety_label in {"Safe", "Use caution"}
 report = json.loads(report_file.read_text(encoding="utf-8"))
 comparison = pd.read_csv(comparison_file)
 assert len(comparison) >= 3
