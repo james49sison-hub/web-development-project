@@ -5,6 +5,7 @@ developmentMode = false
 headless = false
 maxUploadSize = 50
 enableStaticServing = true
+disconnectedSessionTTL = 600
 
 [theme]
 base = "light"

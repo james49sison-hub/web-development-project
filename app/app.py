@@ -425,8 +425,12 @@ def show_technical_details(scan: dict) -> None:
 
 if not st.session_state.get("welcome_seen", False):
     entry_page = st.query_params.get("page")
-    if entry_page in ("home", "qr"):
-        enter_phishguard("QR Code Scanner" if entry_page == "qr" else "Home")
+    if entry_page == "qr":
+        enter_phishguard("QR Code Scanner")
+    elif entry_page == "home":
+        # A reconnect can carry the browser's existing navigation widget value.
+        # A fresh browser load has no widget value and the radio defaults to Home.
+        st.session_state.welcome_seen = True
 
 if not st.session_state.get("welcome_seen", False):
     intro, preview = st.columns([1, 1.12], gap="large", vertical_alignment="center")
