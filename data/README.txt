@@ -36,3 +36,12 @@ links published by official support sites. The source document for each URL
 is recorded in source_page. Help pages and their synthetic search variants
 stay in the same hostname split and are evaluated as separate groups. The
 Google Account Help search URL provided for review is excluded from training.
+
+LEGITIMATE_REGIONAL_AND_NAVIGATION_URLS.csv records additional public URLs as
+regional pages, homepage aliases, help pages, search links, or tracking links.
+Regional pages, aliases, and search requests were checked for an HTTPS HTML
+response on the same site. Help links also include links published on official
+support pages. Tracking examples use publicly documented links. The source
+page or endpoint is recorded in source_page. New examples follow existing
+hostname assignments where available and are counted by category in the report.
+The exact MSN link provided for review is excluded from this file.
