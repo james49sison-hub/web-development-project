@@ -457,6 +457,10 @@ st.markdown(
     unsafe_allow_html=True,
 )
 with st.sidebar:
+    st.markdown(
+        f'<div class="pg-logo pg-sidebar-brand"><img class="pg-mark" src="{LOGO_URL}" alt="">PhishGuard</div>',
+        unsafe_allow_html=True,
+    )
     page = st.radio("Navigation", PAGES, label_visibility="collapsed", key="current_page", width="stretch")
     sidebar_navigation_component()(key="sidebar_navigation")
 

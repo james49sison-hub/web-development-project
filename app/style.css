@@ -68,6 +68,13 @@
   background: radial-gradient(ellipse at top left, #174e54, transparent 26rem), var(--navy-deep);
   border-right: 1px solid #245063;
 }
+.pg-sidebar-brand {
+  color: #e3f4f2; font-size: 1.6rem; flex-wrap: wrap; gap: .65rem;
+  padding: .15rem .25rem .9rem; border-bottom: 1px solid #345c65;
+}
+.pg-sidebar-brand .pg-mark {
+  width: 2.85rem; padding: .22rem; border-color: #3f7676; border-radius: .7rem; background: #15394a;
+}
 .st-key-current_page [role="radiogroup"] { width: 100%; align-items: stretch; gap: .45rem; }
 .st-key-current_page [role="radiogroup"] label {
   width: 100%; min-height: 2.75rem; margin: 0; padding: .5rem .75rem;
